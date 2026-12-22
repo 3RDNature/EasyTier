@@ -77,11 +77,13 @@ export type NetworkConfig = Omit<
   | 'mtu'
   | 'networking_method'
   | 'dns'
+  | 'zone_policy_version'
 > & {
   instance_id: string
   dns?: DnsConfig
   mtu: number | null
   instance_recv_bps_limit: number | string | null
+  zone_policy_version?: number | string | null
   networking_method: NetworkingMethod | string
   /// Form-only field: an admin-issued credential secret for joining as a
   /// temporary device. Saved as secure_mode.local_private_key with an empty
@@ -229,6 +231,8 @@ export function DEFAULT_NETWORK_CONFIG(): NetworkConfig {
     acl: emptyAcl(),
     zone: '',
     zone_routes: [],
+    zone_policy_authority: false,
+    zone_policy_version: null,
   }
 }
 
@@ -405,6 +409,10 @@ export function normalizeNetworkConfig(config: NetworkConfig): NetworkConfig {
     bidirectional: rule.bidirectional ?? true,
     strict: rule.strict ?? true,
   }))
+  normalized.zone_policy_authority ??= false
+  normalized.zone_policy_version = normalizeUint64ForInput(
+    normalized.zone_policy_version as any,
+  )
   if (normalized.vpn_portal_config) {
     normalized.vpn_portal_config.clients ??= []
     normalized.vpn_portal_config.clients.forEach((client) => {
@@ -445,6 +453,8 @@ export function toBackendNetworkConfig(config: NetworkConfig): NetworkConfig {
       strict: rule.strict ?? true,
     }))
     .filter((rule) => rule.from.length > 0 || rule.to.length > 0 || rule.relays.length > 0)
+  backend.zone_policy_authority = config.zone_policy_authority ? true : undefined
+  backend.zone_policy_version = toBackendUint64(config.zone_policy_version)
   if (config.acl === undefined || isAclEmpty(config.acl)) {
     backend.acl = undefined
   }

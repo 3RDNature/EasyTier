@@ -747,6 +747,19 @@ function updateZoneRelays(index: number, raw: string | undefined) {
                     @click="addZoneRoute" />
                 </div>
               </div>
+
+              <div class="flex flex-row gap-4 flex-wrap items-center pt-2 border-t border-surface-200 dark:border-surface-700">
+                <div class="flex items-center gap-2">
+                  <Checkbox input-id="zone_policy_authority" v-model="curNetwork.zone_policy_authority" :binary="true" />
+                  <label for="zone_policy_authority">{{ t('zone_policy_authority') }}</label>
+                  <span class="pi pi-question-circle self-center" v-tooltip="t('zone_policy_authority_help')"></span>
+                </div>
+                <div v-if="curNetwork.zone_policy_authority" class="flex items-center gap-2">
+                  <label for="zone_policy_version">{{ t('zone_policy_version') }}</label>
+                  <InputNumber id="zone_policy_version" :model-value="curNetwork.zone_policy_version ? Number(curNetwork.zone_policy_version) : 1"
+                    @update:model-value="curNetwork.zone_policy_version = $event" :min="1" :format="false" class="w-28" />
+                </div>
+              </div>
             </div>
           </Panel>
 

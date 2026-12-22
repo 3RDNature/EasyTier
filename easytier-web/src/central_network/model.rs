@@ -17,6 +17,8 @@ pub struct CentralNetworkIntent {
     pub members: Vec<NetworkMemberIntent>,
     pub credentials: Vec<NetworkCredentialIntent>,
     pub acl_policy: Option<AclPolicy>,
+    #[serde(default)]
+    pub zone_routes: Vec<easytier_core::config::ZoneRouteRule>,
 }
 
 impl CentralNetworkIntent {

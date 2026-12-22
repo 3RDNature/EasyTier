@@ -74,6 +74,8 @@ pub enum CompileError {
     UnknownAclMember(Uuid),
     #[error("ACL references an ACL group not present in any credential grant: {0}")]
     UnknownAclGroup(String),
+    #[error("invalid zone routing policy: {0}")]
+    InvalidZonePolicy(String),
 }
 
 /// Compile a complete network intent without consulting external state.
@@ -83,6 +85,8 @@ pub enum CompileError {
 pub fn compile(intent: &CentralNetworkIntent) -> Result<CompiledNetwork, CompileError> {
     validate_network(intent)?;
     let (networking_method, public_server_url, peer_urls) = compile_mode(&intent.mode)?;
+    let zone_policy = easytier_core::config::ZonePolicy::from_rules(intent.zone_routes.clone())
+        .map_err(|error| CompileError::InvalidZonePolicy(error.to_string()))?;
     let has_derp_peer = intent.mode.has_derp_peer();
     let shared = NetworkConfig {
         instance_id: Some(intent.id.to_string()),
@@ -91,6 +95,7 @@ pub fn compile(intent: &CentralNetworkIntent) -> Result<CompiledNetwork, Compile
         networking_method: Some(networking_method as i32),
         public_server_url,
         peer_urls,
+        zone_routes: zone_policy.rules.into_iter().map(Into::into).collect(),
         secure_mode: if has_derp_peer {
             Some(SecureModeConfig {
                 enabled: intent.secure_mode,
@@ -229,6 +234,9 @@ fn apply_member_override(
     merged.secure_mode = base.secure_mode;
     merged.managed_credentials = base.managed_credentials;
     merged.acl = base.acl;
+    if !base.zone_routes.is_empty() {
+        merged.zone_routes = base.zone_routes;
+    }
     merged.credential_file = None;
     merged
 }
@@ -924,6 +932,7 @@ mod tests {
                     }],
                 }],
             }),
+            zone_routes: Vec::new(),
         }
     }
 
@@ -1427,5 +1436,55 @@ mod tests {
         assert_eq!(permanent.network_config.dhcpv6, None);
         assert_eq!(permanent.network_config.dhcp_ipv6_cidr, None);
         assert!(permanent.network_config.acl.is_some());
+    }
+
+    #[test]
+    fn central_zone_routes_compile_to_all_members_while_preserving_member_zones() {
+        let mut intent = intent();
+        intent.zone_routes = vec![
+            easytier_core::config::ZoneRouteRule::parse_cli_spec("cn<->hk=opt-hk-1,opt-hk-2")
+                .unwrap(),
+            easytier_core::config::ZoneRouteRule::parse_cli_spec("cn<->jp=opt-jp-1").unwrap(),
+        ];
+        intent.members[0].config_override = Some(NetworkConfig {
+            zone: Some("hk".to_owned()),
+            ..Default::default()
+        });
+        intent.members[1].config_override = Some(NetworkConfig {
+            zone: Some("cn".to_owned()),
+            ..Default::default()
+        });
+
+        let compiled = compile(&intent).unwrap();
+        assert_eq!(compiled.members.len(), 2);
+        for member in &compiled.members {
+            assert_eq!(member.network_config.zone_routes.len(), 2);
+            assert_eq!(member.network_config.zone_routes[0].from, "cn");
+            assert_eq!(member.network_config.zone_routes[0].to, "hk");
+            assert_eq!(
+                member.network_config.zone_routes[0].relays,
+                vec!["opt-hk-1", "opt-hk-2"]
+            );
+        }
+        let zones: HashSet<Option<String>> = compiled
+            .members
+            .iter()
+            .map(|m| m.network_config.zone.clone())
+            .collect();
+        assert!(zones.contains(&Some("cn".to_owned())));
+        assert!(zones.contains(&Some("hk".to_owned())));
+
+        // Invalid zone route rule fails compilation cleanly
+        intent.zone_routes = vec![easytier_core::config::ZoneRouteRule {
+            from: "cn".to_owned(),
+            to: "cn".to_owned(),
+            relays: vec!["opt-1".to_owned()],
+            bidirectional: true,
+            strict: true,
+        }];
+        assert!(matches!(
+            compile(&intent),
+            Err(CompileError::InvalidZonePolicy(_))
+        ));
     }
 }

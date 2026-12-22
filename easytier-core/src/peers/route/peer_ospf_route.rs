@@ -225,6 +225,7 @@ pub struct OspfRouteTable {
     cidr_peer_id_map: ArcSwap<PrefixMap<Ipv4Cidr, PeerIdVersion>>,
     cidr_v6_peer_id_map: ArcSwap<PrefixMap<Ipv6Cidr, PeerIdVersion>>,
     next_hop_map_version: AtomicVersion,
+    effective_zone_policy: ArcSwap<crate::config::ZonePolicy>,
 }
 
 impl OspfRouteTable {
@@ -239,7 +240,12 @@ impl OspfRouteTable {
             cidr_peer_id_map: ArcSwap::new(Arc::new(PrefixMap::new())),
             cidr_v6_peer_id_map: ArcSwap::new(Arc::new(PrefixMap::new())),
             next_hop_map_version: AtomicVersion::new(),
+            effective_zone_policy: ArcSwap::new(Arc::new(crate::config::ZonePolicy::default())),
         }
+    }
+
+    pub fn effective_zone_policy(&self) -> Arc<crate::config::ZonePolicy> {
+        self.effective_zone_policy.load_full()
     }
 
     pub fn get_next_hop(&self, dst_peer_id: PeerId) -> Option<OspfNextHopInfo> {
@@ -529,6 +535,17 @@ impl OspfRouteTable {
         cost_calc: &T,
         zone_policy: &crate::config::ZonePolicy,
     ) {
+        self.build_from_snapshot_with_zone_context(my_peer_id, snapshot, cost_calc, zone_policy, None);
+    }
+
+    pub fn build_from_snapshot_with_zone_context<T: RouteCostCalculatorInterface>(
+        &self,
+        my_peer_id: PeerId,
+        snapshot: &OspfRouteSnapshot,
+        cost_calc: &T,
+        zone_policy: &crate::config::ZonePolicy,
+        local_network_secret: Option<&str>,
+    ) {
         let version = snapshot.version;
         self.sync_suppressed_peer_ids(snapshot);
         let lookup = snapshot.lookup();
@@ -568,9 +585,16 @@ impl OspfRouteTable {
             &start_node,
             version,
         );
+        let effective_policy = crate::peers::zone_policy::resolve_effective_zone_policy(
+            snapshot,
+            zone_policy,
+            local_network_secret,
+        );
+        self.effective_zone_policy
+            .store(Arc::new(effective_policy.clone()));
         crate::peers::zone_policy::apply_zone_routes(
             my_peer_id,
-            zone_policy,
+            &effective_policy,
             snapshot,
             &lookup,
             cost_calc,
@@ -843,6 +867,7 @@ fn new_route_peer_info_with_version(easytier_version: String) -> RoutePeerInfo {
         ipv6_public_addr_prefix: None,
         ipv6_public_addr_lease: None,
         zone: None,
+        authoritative_zone_policy: None,
     }
 }
 
@@ -895,6 +920,17 @@ pub fn new_updated_self_route_peer_info(
         }),
         ipv6_public_addr_lease: public_ipv6_addr_lease.map(Into::into),
         zone: context.zone(),
+        authoritative_zone_policy: if context.zone_policy_authority() {
+            network_identity.network_secret.as_deref().map(|secret| {
+                crate::config::zone::sign_authoritative_zone_policy(
+                    context.zone_policy_version(),
+                    &context.zone_policy(),
+                    secret,
+                )
+            })
+        } else {
+            None
+        },
 
         groups: context.peer_groups(my_peer_id),
 
@@ -2901,11 +2937,13 @@ impl PeerRouteServiceImpl {
         let calc_locked = self.cost_calculator.read().unwrap();
         let route_snapshot = self.local_route_snapshot();
 
-        self.route_table.build_from_snapshot_with_zone_policy(
+        let network_identity = self.context.network_identity();
+        self.route_table.build_from_snapshot_with_zone_context(
             self.my_peer_id,
             &route_snapshot,
             calc_locked.as_ref().unwrap(),
             &self.context.zone_policy(),
+            network_identity.network_secret.as_deref(),
         );
 
         drop(calc_locked);
@@ -4885,6 +4923,10 @@ impl Route for PeerRoute {
         if self.service_impl.refresh_acl_groups().await {
             self.session_mgr.sync_now("refresh_acl_groups");
         }
+    }
+
+    fn effective_zone_policy(&self) -> Arc<crate::config::ZonePolicy> {
+        self.service_impl.route_table.effective_zone_policy()
     }
 }
 

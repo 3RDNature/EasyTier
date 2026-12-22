@@ -10,10 +10,13 @@
    - **默认允许直连**：未配置限制规则的区域对（例如 `hk <-> jp`）以及同区域内节点（`cn <-> cn`）默认保持直连与 P2P 打洞。
    - **严格防串线与防环路**：采用两阶段分层 OSPF 图（`PreRelay -> PostRelay`），杜绝 `cn -> jp` 经由 `hk` 节点绕行串线，并保证多跳拓扑下逐跳无环。
    - **支持严格模式 / 降级兜底**：每条规则支持 `strict = true`（默认，指定中继全挂时 Fail-Closed 不泄露流量）或 `strict = false`（指定中继全挂时才降级回退）。
-3. **Web 端可视化配置**：
-   - 共享配置表单（Desktop GUI / Web Console / 中心化成员高级配置）新增 **区域中继路由 (Zone Routing)** 面板，支持配置本机 `zone` 与 `zone_routes` 规则列表。
-   - 中心化网络成员列表与编辑弹窗支持直接展示与修改成员 `zone`（复用 `config_override`，零数据库迁移冲突）。
-   - 状态页（`Status.vue`）与 `easytier-cli route` 展示节点 `zone`。
+3. **两种统一下发模式（无需每台客户端手工抄写规则）**：
+   - **方案 A（OSPF 权威节点广播）**：在 1～2 台核心权威节点（持有 `network_secret`）配置 `[[zone_route]]` 并开启 `--zone-policy-authority`（可选 `--zone-policy-version 2`），权威节点会通过 `network_secret` 计算 HMAC-SHA256 签名并随 OSPF 广播给全网；其他业务节点只需配 `--zone cn` 即可自动生效，多权威并存时按版本号最高者确定性生效，拒绝伪造签名和临时凭证节点发布。
+   - **方案 B（Web 中心化网络统一配发）**：在 `easytier-web` 的中心化网络「设置」页配置一次 `zone_routes`，保存后自动编译下发到该网络所有成员，每个成员只需设置自己的 `zone`。
+4. **与原版 EasyTier 节点共存**：
+   - Protobuf 扩展字段使用 `200+` 号段且不改动数据面封装，原版节点可安全共存、不会断连或报错。
+   - 原版节点在 `easytier-zoned` 视角下 `zone = None`（不分组），可与各区域节点正常直连互通；**优化中继节点（如 `opt-hk`）甚至可以直接跑原版 EasyTier**（按 `hostname` 匹配）。
+   - 仅需要按区域策略强制走优化中继的业务节点本身需运行 `easytier-zoned`。
 
 ## 配置方式
 

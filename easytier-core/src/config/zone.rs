@@ -2,8 +2,14 @@
 
 use std::collections::HashSet;
 
-use easytier_proto::common::ZoneRouteRule as ZoneRouteRulePb;
+use easytier_proto::common::{
+    AuthoritativeZonePolicy as AuthoritativeZonePolicyPb, ZoneRouteRule as ZoneRouteRulePb,
+};
+use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+const AUTHORITATIVE_ZONE_POLICY_DOMAIN: &[u8] = b"easytier-zoned-policy-v1";
 
 fn default_true() -> bool {
     true
@@ -264,6 +270,82 @@ impl ZonePolicy {
         }
         true
     }
+}
+
+fn compute_policy_hmac(version: u64, rules: &[ZoneRouteRule], network_secret: &str) -> Vec<u8> {
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(network_secret.as_bytes()).expect("HMAC accepts any key");
+    mac.update(AUTHORITATIVE_ZONE_POLICY_DOMAIN);
+    mac.update(&version.to_le_bytes());
+    mac.update(&(rules.len() as u32).to_le_bytes());
+    for rule in rules {
+        for field in [rule.from.as_bytes(), rule.to.as_bytes()] {
+            mac.update(&(field.len() as u32).to_le_bytes());
+            mac.update(field);
+        }
+        mac.update(&(rule.relays.len() as u32).to_le_bytes());
+        for relay in &rule.relays {
+            let bytes = relay.as_bytes();
+            mac.update(&(bytes.len() as u32).to_le_bytes());
+            mac.update(bytes);
+        }
+        mac.update(&[u8::from(rule.bidirectional), u8::from(rule.strict)]);
+    }
+    mac.finalize().into_bytes().to_vec()
+}
+
+/// Builds a signed `AuthoritativeZonePolicy` protobuf message using `network_secret`.
+pub fn sign_authoritative_zone_policy(
+    version: u64,
+    policy: &ZonePolicy,
+    network_secret: &str,
+) -> AuthoritativeZonePolicyPb {
+    let version = version.max(1);
+    let policy_hmac = compute_policy_hmac(version, &policy.rules, network_secret);
+    AuthoritativeZonePolicyPb {
+        version,
+        rules: policy.rules.iter().cloned().map(Into::into).collect(),
+        policy_hmac,
+    }
+}
+
+/// Verifies an OSPF-advertised `AuthoritativeZonePolicy`.
+///
+/// - Rejects credential peers (only admin peers may publish authoritative zone policies).
+/// - When `local_network_secret` is available, verifies the HMAC-SHA256 in constant time.
+/// - Validates and normalizes every rule through `ZonePolicy::from_rules`.
+pub fn verify_authoritative_zone_policy(
+    pb: &AuthoritativeZonePolicyPb,
+    is_credential_peer: bool,
+    local_network_secret: Option<&str>,
+) -> Option<(u64, ZonePolicy)> {
+    if is_credential_peer || pb.version == 0 || pb.policy_hmac.is_empty() {
+        return None;
+    }
+    let rules: Vec<ZoneRouteRule> = pb.rules.iter().cloned().map(Into::into).collect();
+    let policy = ZonePolicy::from_rules(rules).ok()?;
+    if let Some(secret) = local_network_secret {
+        let mut mac =
+            Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key");
+        mac.update(AUTHORITATIVE_ZONE_POLICY_DOMAIN);
+        mac.update(&pb.version.to_le_bytes());
+        mac.update(&(policy.rules.len() as u32).to_le_bytes());
+        for rule in &policy.rules {
+            for field in [rule.from.as_bytes(), rule.to.as_bytes()] {
+                mac.update(&(field.len() as u32).to_le_bytes());
+                mac.update(field);
+            }
+            mac.update(&(rule.relays.len() as u32).to_le_bytes());
+            for relay in &rule.relays {
+                let bytes = relay.as_bytes();
+                mac.update(&(bytes.len() as u32).to_le_bytes());
+                mac.update(bytes);
+            }
+            mac.update(&[u8::from(rule.bidirectional), u8::from(rule.strict)]);
+        }
+        mac.verify_slice(&pb.policy_hmac).ok()?;
+    }
+    Some((pb.version, policy))
 }
 
 #[cfg(test)]

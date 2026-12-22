@@ -53,6 +53,8 @@ message RoutePeerInfo {
 
   // EasyTier-Zoned: logical zone identifier (e.g., "cn", "hk", "jp", "us").
   optional string zone = 200;
+  // EasyTier-Zoned: optional HMAC-authenticated authoritative zone policy advertised by an authority peer.
+  optional common.AuthoritativeZonePolicy authoritative_zone_policy = 201;
 }
 
 message PeerIdVersion {

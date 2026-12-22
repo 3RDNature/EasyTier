@@ -79,6 +79,8 @@ pub struct NetworkSettings {
     pub peer_urls: Vec<String>,
     pub virtual_cidr: Option<String>,
     pub secure_mode: Option<bool>,
+    #[serde(default)]
+    pub zone_routes: Vec<easytier_core::config::ZoneRouteRule>,
 }
 
 impl NetworkSettings {
@@ -163,6 +165,8 @@ pub struct NetworkDetail {
     pub public_server_url: Option<String>,
     pub peer_urls: Vec<String>,
     pub member_count: usize,
+    #[serde(default)]
+    pub zone_routes: Vec<easytier_core::config::ZoneRouteRule>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -409,6 +413,7 @@ impl CentralNetworkService {
             members: Vec::new(),
             credentials: Vec::new(),
             acl_policy: None,
+            zone_routes: settings.zone_routes,
         };
         let network_id = intent.id;
         self.persist(intent).await?;
@@ -433,6 +438,7 @@ impl CentralNetworkService {
             public_server_url,
             peer_urls,
             member_count: intent.members.len(),
+            zone_routes: intent.zone_routes,
         })
     }
 
@@ -458,6 +464,7 @@ impl CentralNetworkService {
         }
         intent.virtual_cidr = request.settings.virtual_cidr;
         intent.secure_mode = request.settings.secure_mode.unwrap_or(intent.secure_mode);
+        intent.zone_routes = request.settings.zone_routes;
         if let Some(secret) = request.network_secret {
             intent.network_secret = secret;
         }
@@ -1587,6 +1594,7 @@ mod tests {
             peer_urls: Vec::new(),
             virtual_cidr: Some("10.88.0.0/24".to_owned()),
             secure_mode: Some(true),
+            zone_routes: Vec::new(),
         }
     }
 
@@ -2466,6 +2474,7 @@ mod tests {
                     peer_urls: vec!["derp://relay.example.com".to_owned()],
                     virtual_cidr: Some("10.88.0.0/24".to_owned()),
                     secure_mode: Some(true),
+                    zone_routes: Vec::new(),
                 },
                 None,
             )
@@ -2513,6 +2522,7 @@ mod tests {
                     peer_urls: vec!["derp://relay.example.com".to_owned()],
                     virtual_cidr: Some("10.88.0.0/24".to_owned()),
                     secure_mode: Some(true),
+                    zone_routes: Vec::new(),
                 },
                 None,
             )

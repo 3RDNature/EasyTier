@@ -199,6 +199,9 @@ zone_route_relays: 优化中继节点主机名（逗号分隔，主备顺序）
 zone_route_bidirectional: 双向生效
 zone_route_strict: 严格模式（全挂不降级）
 zone_route_add: 添加跨区策略
+zone_policy_authority: 作为权威节点广播 Zone 策略（OSPF）
+zone_policy_authority_help: 开启后本节点将使用网络密钥签名的跨区策略通过 OSPF 广播给全网，其他普通节点只需配置自身 Zone 即可自动生效
+zone_policy_version: 策略版本号
 route_cost: 路由
 tunnel_proto: 协议
 latency: 延迟

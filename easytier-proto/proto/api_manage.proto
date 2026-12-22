@@ -120,6 +120,8 @@ message NetworkConfig {
   // EasyTier-Zoned: node zone attribute and cross-zone relay routing rules.
   optional string zone = 200;
   repeated common.ZoneRouteRule zone_routes = 201;
+  optional bool zone_policy_authority = 202;
+  optional uint64 zone_policy_version = 203;
 }
 
 message ManagedCredentialConfig {

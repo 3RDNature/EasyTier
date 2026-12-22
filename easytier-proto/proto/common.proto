@@ -305,3 +305,10 @@ message ZoneRouteRule {
   optional bool bidirectional = 4;
   optional bool strict = 5;
 }
+
+// EasyTier-Zoned: OSPF-advertised authoritative zone policy from an admin peer.
+message AuthoritativeZonePolicy {
+  uint64 version = 1;
+  repeated ZoneRouteRule rules = 2;
+  bytes policy_hmac = 3;
+}

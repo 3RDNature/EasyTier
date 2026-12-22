@@ -146,6 +146,8 @@ const FORM_MANAGED_TOML_FIELDS: &[&str] = &[
     "managed_credentials",
     "zone",
     "zone_route",
+    "zone_policy_authority",
+    "zone_policy_version",
 ];
 
 #[cfg(all(
@@ -294,6 +296,12 @@ impl NetworkConfigExt for NetworkConfig {
                 self.zone_routes.iter().cloned().map(Into::into).collect(),
             )?;
             cfg.set_zone_routes(policy.rules);
+        }
+        if self.zone_policy_authority == Some(true) {
+            cfg.set_zone_policy_authority(true);
+        }
+        if let Some(version) = self.zone_policy_version.filter(|v| *v > 0) {
+            cfg.set_zone_policy_version(Some(version));
         }
         cfg.set_dhcp(self.dhcp.unwrap_or(self.dhcp_ipv4_cidr.is_some()));
         if cfg.get_dhcp()
@@ -641,6 +649,10 @@ impl NetworkConfigExt for NetworkConfig {
             .into_iter()
             .map(Into::into)
             .collect();
+        if config.get_zone_policy_authority() {
+            result.zone_policy_authority = Some(true);
+        }
+        result.zone_policy_version = config.get_zone_policy_version();
 
         let peers = config.get_peers();
         result.networking_method = Some(NetworkingMethod::Manual as i32);

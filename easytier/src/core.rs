@@ -326,6 +326,21 @@ struct NetworkOptions {
     zone_routes: Vec<String>,
 
     #[arg(
+        long = "zone-policy-authority",
+        env = "ET_ZONE_POLICY_AUTHORITY",
+        default_value = "false",
+        help = "Advertise local zone_routes as an HMAC-signed authoritative OSPF zone policy"
+    )]
+    zone_policy_authority: bool,
+
+    #[arg(
+        long = "zone-policy-version",
+        env = "ET_ZONE_POLICY_VERSION",
+        help = "Monotonic version for authoritative zone policy (higher version wins across authorities)"
+    )]
+    zone_policy_version: Option<u64>,
+
+    #[arg(
         short = 'm',
         long,
         env = "ET_INSTANCE_NAME",
@@ -768,6 +783,13 @@ impl NetworkOptions {
             }
             let validated = easytier_core::config::ZonePolicy::from_rules(rules)?;
             cfg.set_zone_routes(validated.rules);
+        }
+        if self.zone_policy_authority {
+            cfg.set_zone_policy_authority(true);
+        }
+        if let Some(version) = self.zone_policy_version {
+            anyhow::ensure!(version > 0, "--zone-policy-version must be greater than 0");
+            cfg.set_zone_policy_version(Some(version));
         }
 
         let old_ns = cfg.get_network_identity();
@@ -2289,6 +2311,8 @@ socket_mark = 42
                 "--zone=CN",
                 "--zone-route=cn<->hk=opt-hk-1,opt-hk-2",
                 "--zone-route=cn->jp=opt-jp-1:fallback",
+                "--zone-policy-authority",
+                "--zone-policy-version=3",
             ])
             .unwrap();
         let mut options = Cli::from_arg_matches(&matches).unwrap().network_options;
@@ -2296,6 +2320,8 @@ socket_mark = 42
         let config = TomlConfigLoader::default();
         options.merge_into(&config).unwrap();
         assert_eq!(config.get_zone().as_deref(), Some("cn"));
+        assert!(config.get_zone_policy_authority());
+        assert_eq!(config.get_zone_policy_version(), Some(3));
         let routes = config.get_zone_routes();
         assert_eq!(routes.len(), 2);
         assert_eq!(routes[0].from, "cn");

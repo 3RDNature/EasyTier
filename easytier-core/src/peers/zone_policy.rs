@@ -13,7 +13,7 @@ use petgraph::{
 };
 
 use crate::{
-    config::{PeerId, ZonePolicy, ZoneRouteRule},
+    config::{PeerId, ZonePolicy, ZoneRouteRule, zone::verify_authoritative_zone_policy},
     peers::route::{
         RouteCostCalculatorInterface,
         graph_algo::dijkstra_with_first_hop,
@@ -23,6 +23,49 @@ use crate::{
         },
     },
 };
+
+/// Resolves the effective `ZonePolicy` for this node from the OSPF topology snapshot.
+///
+/// - Scans all active peers (`version != 0`) for a verified `authoritative_zone_policy`.
+/// - Selects the highest `version` (tie-breaking by lowest `peer_id` for cluster-wide determinism).
+/// - Falls back to `local_policy` when no verified authoritative policy is present in OSPF.
+pub(crate) fn resolve_effective_zone_policy(
+    snapshot: &OspfRouteSnapshot,
+    local_policy: &ZonePolicy,
+    local_network_secret: Option<&str>,
+) -> ZonePolicy {
+    let mut best: Option<(u64, PeerId, ZonePolicy)> = None;
+    for entry in &snapshot.peer_infos {
+        if entry.info.version == 0 {
+            continue;
+        }
+        let Some(auth_pb) = entry.info.authoritative_zone_policy.as_ref() else {
+            continue;
+        };
+        let is_credential_peer = entry
+            .info
+            .feature_flag
+            .as_ref()
+            .is_some_and(|flags| flags.is_credential_peer);
+        let Some((version, policy)) =
+            verify_authoritative_zone_policy(auth_pb, is_credential_peer, local_network_secret)
+        else {
+            continue;
+        };
+        let replace = match &best {
+            None => true,
+            Some((best_ver, best_pid, _)) => {
+                version > *best_ver || (version == *best_ver && entry.peer_id < *best_pid)
+            }
+        };
+        if replace {
+            best = Some((version, entry.peer_id, policy));
+        }
+    }
+
+    best.map(|(_, _, policy)| policy)
+        .unwrap_or_else(|| local_policy.clone())
+}
 
 type LayeredNode = (PeerId, bool); // (peer_id, passed_designated_relay)
 type LayeredGraph = Graph<LayeredNode, u64, Directed>;
@@ -678,5 +721,141 @@ mod tests {
         assert_eq!(cn_table.get_next_hop(HK).unwrap().next_hop_peer_id, OPT_HK);
         // CN -> JP MUST NOT leak via OPT_HK -> HK -> JP!
         assert!(cn_table.get_next_hop(JP).is_none());
+    }
+
+    #[test]
+    fn authoritative_ospf_policy_applies_to_clients_with_no_local_rules() {
+        use crate::config::zone::sign_authoritative_zone_policy;
+
+        const CN: PeerId = 1;
+        const HK: PeerId = 2;
+        const OPT_HK: PeerId = 10;
+        const AUTHORITY: PeerId = 99;
+        const SECRET: &str = "shared-network-secret";
+
+        let published_policy = ZonePolicy::from_rules(vec![
+            ZoneRouteRule::parse_cli_spec("cn<->hk=opt-hk").unwrap(),
+        ])
+        .unwrap();
+        let signed = sign_authoritative_zone_policy(1, &published_policy, SECRET);
+
+        let mut authority_peer = peer(AUTHORITY, "authority-node", None);
+        authority_peer.info.authoritative_zone_policy = Some(signed);
+
+        let peers = vec![
+            peer(CN, "cn-1", Some("cn")),
+            peer(HK, "hk-1", Some("hk")),
+            peer(OPT_HK, "opt-hk", None),
+            authority_peer,
+        ];
+        let edges = [(CN, HK), (CN, OPT_HK), (OPT_HK, HK), (CN, AUTHORITY)];
+        let snapshot = build_snapshot(peers, &edges);
+        let costs = MapCostCalc(HashMap::new());
+
+        // Client has NO local zone_routes — only its own zone="cn" and network_secret!
+        let table = OspfRouteTable::new();
+        table.build_from_snapshot_with_zone_context(
+            CN,
+            &snapshot,
+            &costs,
+            &ZonePolicy::default(),
+            Some(SECRET),
+        );
+
+        assert_eq!(table.get_next_hop(HK).unwrap().next_hop_peer_id, OPT_HK);
+        // Effective policy cached on OspfRouteTable also blocks direct P2P cn <-> hk!
+        let effective = table.effective_zone_policy();
+        assert!(!effective.allows_direct_link(Some("cn"), "cn-1", Some("hk"), "hk-1"));
+        assert!(effective.allows_direct_link(Some("cn"), "cn-1", None, "opt-hk"));
+    }
+
+    #[test]
+    fn authoritative_policy_rejects_bad_hmac_and_credential_peers_and_picks_highest_version() {
+        use crate::config::zone::sign_authoritative_zone_policy;
+        use crate::proto::common::PeerFeatureFlag;
+
+        const CN: PeerId = 1;
+        const HK: PeerId = 2;
+        const OPT_OLD: PeerId = 10;
+        const OPT_NEW: PeerId = 11;
+        const OPT_EVIL: PeerId = 12;
+        const AUTH_V1: PeerId = 50;
+        const AUTH_V2: PeerId = 51;
+        const FAKE_CRED: PeerId = 52;
+        const FAKE_HMAC: PeerId = 53;
+        const SECRET: &str = "shared-network-secret";
+
+        let p_v1 = ZonePolicy::from_rules(vec![
+            ZoneRouteRule::parse_cli_spec("cn<->hk=opt-old").unwrap(),
+        ])
+        .unwrap();
+        let p_v2 = ZonePolicy::from_rules(vec![
+            ZoneRouteRule::parse_cli_spec("cn<->hk=opt-new").unwrap(),
+        ])
+        .unwrap();
+        let p_evil = ZonePolicy::from_rules(vec![
+            ZoneRouteRule::parse_cli_spec("cn<->hk=opt-evil").unwrap(),
+        ])
+        .unwrap();
+
+        let mut auth1 = peer(AUTH_V1, "auth-1", None);
+        auth1.info.authoritative_zone_policy =
+            Some(sign_authoritative_zone_policy(1, &p_v1, SECRET));
+
+        let mut auth2 = peer(AUTH_V2, "auth-2", None);
+        auth2.info.authoritative_zone_policy =
+            Some(sign_authoritative_zone_policy(2, &p_v2, SECRET));
+
+        // Credential peer claiming version 999 -> MUST be rejected
+        let mut fake_cred = peer(FAKE_CRED, "cred-peer", None);
+        fake_cred.info.feature_flag = Some(PeerFeatureFlag {
+            is_credential_peer: true,
+            ..Default::default()
+        });
+        fake_cred.info.authoritative_zone_policy =
+            Some(sign_authoritative_zone_policy(999, &p_evil, SECRET));
+
+        // Wrong secret HMAC claiming version 999 -> MUST be rejected
+        let mut fake_hmac = peer(FAKE_HMAC, "bad-hmac", None);
+        fake_hmac.info.authoritative_zone_policy =
+            Some(sign_authoritative_zone_policy(999, &p_evil, "wrong-secret"));
+
+        let peers = vec![
+            peer(CN, "cn-1", Some("cn")),
+            peer(HK, "hk-1", Some("hk")),
+            peer(OPT_OLD, "opt-old", None),
+            peer(OPT_NEW, "opt-new", None),
+            peer(OPT_EVIL, "opt-evil", None),
+            auth1,
+            auth2,
+            fake_cred,
+            fake_hmac,
+        ];
+        let edges = [
+            (CN, OPT_OLD),
+            (OPT_OLD, HK),
+            (CN, OPT_NEW),
+            (OPT_NEW, HK),
+            (CN, OPT_EVIL),
+            (OPT_EVIL, HK),
+            (CN, AUTH_V1),
+            (CN, AUTH_V2),
+            (CN, FAKE_CRED),
+            (CN, FAKE_HMAC),
+        ];
+        let snapshot = build_snapshot(peers, &edges);
+        let costs = MapCostCalc(HashMap::new());
+
+        let table = OspfRouteTable::new();
+        table.build_from_snapshot_with_zone_context(
+            CN,
+            &snapshot,
+            &costs,
+            &ZonePolicy::default(),
+            Some(SECRET),
+        );
+
+        // Version 2 valid authority wins; v1 is superseded and forged v999 entries are rejected!
+        assert_eq!(table.get_next_hop(HK).unwrap().next_hop_peer_id, OPT_NEW);
     }
 }

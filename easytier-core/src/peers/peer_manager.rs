@@ -1523,7 +1523,14 @@ impl PeerManagerCore {
     pub fn allows_direct_peer(&self, remote_zone: Option<&str>, remote_hostname: &str) -> bool {
         let local_zone = self.context.zone();
         let local_hostname = self.context.hostname();
-        self.context.zone_policy().allows_direct_link(
+        let live_policy = self.route.effective_zone_policy();
+        let local_policy = self.context.zone_policy();
+        let effective = if !live_policy.is_empty() {
+            live_policy.as_ref()
+        } else {
+            &local_policy
+        };
+        effective.allows_direct_link(
             local_zone.as_deref(),
             &local_hostname,
             remote_zone,

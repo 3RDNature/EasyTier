@@ -247,6 +247,10 @@ pub struct PeerRuntimeSnapshot {
     pub zone: Option<String>,
     #[serde(default)]
     pub zone_policy: super::ZonePolicy,
+    #[serde(default)]
+    pub zone_policy_authority: bool,
+    #[serde(default)]
+    pub zone_policy_version: u64,
 }
 
 impl PeerRuntimeSnapshot {
@@ -265,6 +269,8 @@ impl PeerRuntimeSnapshot {
             hmac_secret_digest: false,
             zone: None,
             zone_policy: super::ZonePolicy::default(),
+            zone_policy_authority: false,
+            zone_policy_version: 0,
         }
     }
 }

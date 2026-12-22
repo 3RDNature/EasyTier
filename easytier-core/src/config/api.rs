@@ -133,6 +133,10 @@ pub fn network_config_from_toml(config: &TomlConfig) -> NetworkConfig {
         .into_iter()
         .map(Into::into)
         .collect();
+    if config.get_zone_policy_authority() {
+        result.zone_policy_authority = Some(true);
+    }
+    result.zone_policy_version = config.get_zone_policy_version();
 
     result
 }

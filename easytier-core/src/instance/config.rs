@@ -204,6 +204,12 @@ impl CoreInstanceConfig {
                 "only admin nodes with a network_secret can configure managed credentials"
             );
         }
+        let zone_policy_authority = config.get_zone_policy_authority();
+        if zone_policy_authority && identity.network_secret.is_none() {
+            anyhow::bail!(
+                "only admin nodes with a network_secret can enable zone_policy_authority"
+            );
+        }
         let network_name = identity.network_name.clone();
         let socket_context = SocketContext::default()
             .with_socket_mark(flags.socket_mark)
@@ -281,6 +287,8 @@ impl CoreInstanceConfig {
                 hmac_secret_digest: false,
                 zone: crate::config::zone::normalize_optional_zone(config.get_zone().as_deref())?,
                 zone_policy: crate::config::ZonePolicy::from_rules(config.get_zone_routes())?,
+                zone_policy_authority,
+                zone_policy_version: config.get_zone_policy_version().unwrap_or(1),
             });
         let peer = PortablePeerManagerConfig {
             snapshot: peer_snapshot,

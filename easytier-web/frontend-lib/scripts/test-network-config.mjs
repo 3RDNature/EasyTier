@@ -281,6 +281,8 @@ function allFieldFixture() {
         strict: true,
       },
     ],
+    zone_policy_authority: true,
+    zone_policy_version: '2',
   }
 }
 
@@ -324,6 +326,8 @@ function assertFullFieldRoundTrip() {
   assert.equal(backend.secure_mode.enabled, true)
   assert.equal(backend.secure_mode.local_private_key, 'private-key')
   assert.equal(backend.zone, 'cn')
+  assert.equal(backend.zone_policy_authority, true)
+  assert.equal(backend.zone_policy_version, '2')
   assert.deepEqual(backend.zone_routes, [
     {
       from: 'cn',

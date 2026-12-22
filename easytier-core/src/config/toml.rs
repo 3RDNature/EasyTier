@@ -213,6 +213,16 @@ pub trait ConfigLoader: Send + Sync {
     }
     fn set_zone_routes(&self, _routes: Vec<super::ZoneRouteRule>) {}
 
+    fn get_zone_policy_authority(&self) -> bool {
+        false
+    }
+    fn set_zone_policy_authority(&self, _enabled: bool) {}
+
+    fn get_zone_policy_version(&self) -> Option<u64> {
+        None
+    }
+    fn set_zone_policy_version(&self, _version: Option<u64>) {}
+
     fn dump(&self) -> String;
     fn dump_redacted(&self) -> String {
         self.dump()
@@ -510,6 +520,10 @@ struct Config {
     zone: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     zone_route: Vec<super::ZoneRouteRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone_policy_authority: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone_policy_version: Option<u64>,
 }
 
 #[cfg(feature = "rich-config-errors")]
@@ -1055,6 +1069,26 @@ impl ConfigLoader for TomlConfig {
 
     fn set_zone_routes(&self, routes: Vec<super::ZoneRouteRule>) {
         self.config.lock().unwrap().zone_route = routes;
+    }
+
+    fn get_zone_policy_authority(&self) -> bool {
+        self.config
+            .lock()
+            .unwrap()
+            .zone_policy_authority
+            .unwrap_or(false)
+    }
+
+    fn set_zone_policy_authority(&self, enabled: bool) {
+        self.config.lock().unwrap().zone_policy_authority = enabled.then_some(true);
+    }
+
+    fn get_zone_policy_version(&self) -> Option<u64> {
+        self.config.lock().unwrap().zone_policy_version
+    }
+
+    fn set_zone_policy_version(&self, version: Option<u64>) {
+        self.config.lock().unwrap().zone_policy_version = version.filter(|v| *v > 0);
     }
 
     fn get_tcp_whitelist(&self) -> Vec<String> {

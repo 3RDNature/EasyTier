@@ -88,6 +88,8 @@ pub struct PeerRuntimeSnapshotInput {
     pub hmac_secret_digest: bool,
     pub zone: Option<String>,
     pub zone_policy: crate::config::ZonePolicy,
+    pub zone_policy_authority: bool,
+    pub zone_policy_version: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -139,6 +141,8 @@ impl PeerRuntimeSnapshot {
             hmac_secret_digest,
             zone,
             zone_policy,
+            zone_policy_authority,
+            zone_policy_version,
         } = input;
         let feature_flags = PeerFeatureFlag {
             kcp_input: !flags.disable_kcp_input,
@@ -199,6 +203,8 @@ impl PeerRuntimeSnapshot {
             hmac_secret_digest,
             zone,
             zone_policy,
+            zone_policy_authority,
+            zone_policy_version,
         }
     }
 
@@ -363,6 +369,14 @@ impl CorePeerContext {
 
     pub(crate) fn zone_policy(&self) -> crate::config::ZonePolicy {
         self.snapshot().zone_policy.clone()
+    }
+
+    pub(crate) fn zone_policy_authority(&self) -> bool {
+        self.snapshot().zone_policy_authority
+    }
+
+    pub(crate) fn zone_policy_version(&self) -> u64 {
+        self.snapshot().zone_policy_version
     }
 
     pub(crate) fn runtime_config_store(&self) -> CoreRuntimeConfigStore {
@@ -719,6 +733,14 @@ pub(crate) trait PeerContext: Send + Sync {
         crate::config::ZonePolicy::default()
     }
 
+    fn zone_policy_authority(&self) -> bool {
+        false
+    }
+
+    fn zone_policy_version(&self) -> u64 {
+        0
+    }
+
     fn is_ip_in_same_network(&self, _ip: &IpAddr) -> bool {
         false
     }
@@ -980,6 +1002,14 @@ impl PeerContext for CorePeerContext {
 
     fn zone_policy(&self) -> crate::config::ZonePolicy {
         CorePeerContext::zone_policy(self)
+    }
+
+    fn zone_policy_authority(&self) -> bool {
+        CorePeerContext::zone_policy_authority(self)
+    }
+
+    fn zone_policy_version(&self) -> u64 {
+        CorePeerContext::zone_policy_version(self)
     }
 
     fn is_ip_in_same_network(&self, ip: &IpAddr) -> bool {
@@ -1286,6 +1316,8 @@ pub(crate) mod tests {
             hmac_secret_digest: true,
             zone: None,
             zone_policy: crate::config::ZonePolicy::default(),
+            zone_policy_authority: false,
+            zone_policy_version: 0,
         }
     }
 

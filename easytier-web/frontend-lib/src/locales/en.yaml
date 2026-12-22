@@ -200,6 +200,9 @@ zone_route_relays: Optimized relay hostnames (comma-separated, primary first)
 zone_route_bidirectional: Bidirectional
 zone_route_strict: Strict (fail-closed)
 zone_route_add: Add Zone Rule
+zone_policy_authority: Advertise as OSPF Zone Policy Authority
+zone_policy_authority_help: Broadcast these cross-zone rules with an HMAC signature over OSPF so other peers only need to set their own Zone
+zone_policy_version: Policy Version
 latency: Latency
 upload_bytes: Upload
 download_bytes: Download
