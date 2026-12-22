@@ -244,35 +244,9 @@ impl ZonePolicy {
             .iter()
             .find(|rule| rule.matches_direction(src, dst))
     }
-
-    /// Returns whether a direct (P2P / DirectConnect / HolePunch) underlay link
-    /// is permitted between local and remote peers under this zone policy.
-    ///
-    /// - Default is `true` (intra-zone, untagged, or zone pairs without a rule, e.g. `hk <-> jp`).
-    /// - If either direction between `local_zone` and `remote_zone` has a rule, direct links are
-    ///   allowed **only** when either endpoint is an authorized relay of that rule.
-    pub fn allows_direct_link(
-        &self,
-        local_zone: Option<&str>,
-        local_hostname: &str,
-        remote_zone: Option<&str>,
-        remote_hostname: &str,
-    ) -> bool {
-        if let Some(rule) = self.matching_rule(local_zone, remote_zone) {
-            if !rule.has_relay(local_hostname) && !rule.has_relay(remote_hostname) {
-                return false;
-            }
-        }
-        if let Some(rule) = self.matching_rule(remote_zone, local_zone) {
-            if !rule.has_relay(local_hostname) && !rule.has_relay(remote_hostname) {
-                return false;
-            }
-        }
-        true
-    }
 }
 
-fn compute_policy_hmac(version: u64, rules: &[ZoneRouteRule], network_secret: &str) -> Vec<u8> {
+fn policy_mac(version: u64, rules: &[ZoneRouteRule], network_secret: &str) -> Hmac<Sha256> {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(network_secret.as_bytes()).expect("HMAC accepts any key");
     mac.update(AUTHORITATIVE_ZONE_POLICY_DOMAIN);
@@ -291,7 +265,7 @@ fn compute_policy_hmac(version: u64, rules: &[ZoneRouteRule], network_secret: &s
         }
         mac.update(&[u8::from(rule.bidirectional), u8::from(rule.strict)]);
     }
-    mac.finalize().into_bytes().to_vec()
+    mac
 }
 
 /// Builds a signed `AuthoritativeZonePolicy` protobuf message using `network_secret`.
@@ -301,7 +275,10 @@ pub fn sign_authoritative_zone_policy(
     network_secret: &str,
 ) -> AuthoritativeZonePolicyPb {
     let version = version.max(1);
-    let policy_hmac = compute_policy_hmac(version, &policy.rules, network_secret);
+    let policy_hmac = policy_mac(version, &policy.rules, network_secret)
+        .finalize()
+        .into_bytes()
+        .to_vec();
     AuthoritativeZonePolicyPb {
         version,
         rules: policy.rules.iter().cloned().map(Into::into).collect(),
@@ -312,39 +289,22 @@ pub fn sign_authoritative_zone_policy(
 /// Verifies an OSPF-advertised `AuthoritativeZonePolicy`.
 ///
 /// - Rejects credential peers (only admin peers may publish authoritative zone policies).
-/// - When `local_network_secret` is available, verifies the HMAC-SHA256 in constant time.
+/// - Without a local verification key, only locally provisioned rules can be used.
 /// - Validates and normalizes every rule through `ZonePolicy::from_rules`.
 pub fn verify_authoritative_zone_policy(
     pb: &AuthoritativeZonePolicyPb,
     is_credential_peer: bool,
     local_network_secret: Option<&str>,
 ) -> Option<(u64, ZonePolicy)> {
+    let secret = local_network_secret?;
     if is_credential_peer || pb.version == 0 || pb.policy_hmac.is_empty() {
         return None;
     }
     let rules: Vec<ZoneRouteRule> = pb.rules.iter().cloned().map(Into::into).collect();
     let policy = ZonePolicy::from_rules(rules).ok()?;
-    if let Some(secret) = local_network_secret {
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key");
-        mac.update(AUTHORITATIVE_ZONE_POLICY_DOMAIN);
-        mac.update(&pb.version.to_le_bytes());
-        mac.update(&(policy.rules.len() as u32).to_le_bytes());
-        for rule in &policy.rules {
-            for field in [rule.from.as_bytes(), rule.to.as_bytes()] {
-                mac.update(&(field.len() as u32).to_le_bytes());
-                mac.update(field);
-            }
-            mac.update(&(rule.relays.len() as u32).to_le_bytes());
-            for relay in &rule.relays {
-                let bytes = relay.as_bytes();
-                mac.update(&(bytes.len() as u32).to_le_bytes());
-                mac.update(bytes);
-            }
-            mac.update(&[u8::from(rule.bidirectional), u8::from(rule.strict)]);
-        }
-        mac.verify_slice(&pb.policy_hmac).ok()?;
-    }
+    policy_mac(pb.version, &policy.rules, secret)
+        .verify_slice(&pb.policy_hmac)
+        .ok()?;
     Some((pb.version, policy))
 }
 
@@ -382,34 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn direct_link_policy_blocks_restricted_pairs_but_allows_relays_and_defaults() {
-        let policy = ZonePolicy::from_rules(vec![
-            ZoneRouteRule::parse_cli_spec("cn<->hk=opt-hk-1,opt-hk-2").unwrap(),
-            ZoneRouteRule::parse_cli_spec("cn<->jp=opt-jp-1").unwrap(),
-        ])
-        .unwrap();
-
-        // Restricted zone pair between regular peers -> blocked
-        assert!(!policy.allows_direct_link(Some("cn"), "cn-a", Some("hk"), "hk-a"));
-        assert!(!policy.allows_direct_link(Some("hk"), "hk-a", Some("cn"), "cn-a"));
-        assert!(!policy.allows_direct_link(Some("cn"), "cn-a", Some("jp"), "jp-a"));
-
-        // Direct link to designated relay -> allowed
-        assert!(policy.allows_direct_link(Some("cn"), "cn-a", Some("hk"), "opt-hk-1"));
-        assert!(policy.allows_direct_link(Some("cn"), "opt-hk-1", Some("hk"), "hk-a"));
-        assert!(policy.allows_direct_link(Some("cn"), "cn-a", None, "opt-hk-1"));
-
-        // Unconstrained cross-zone pair (hk <-> jp) -> allowed by default
-        assert!(policy.allows_direct_link(Some("hk"), "hk-a", Some("jp"), "jp-a"));
-
-        // Same zone -> allowed
-        assert!(policy.allows_direct_link(Some("cn"), "cn-a", Some("cn"), "cn-b"));
-
-        // Untagged peer -> allowed
-        assert!(policy.allows_direct_link(Some("cn"), "cn-a", None, "bootstrap"));
-    }
-
-    #[test]
     fn toml_and_api_round_trip_zone_and_zone_routes() {
         use crate::config::toml::{ConfigLoader as _, TomlConfigLoader};
 
@@ -433,7 +365,10 @@ strict = false
         let cfg = TomlConfigLoader::new_from_str(toml_input).unwrap();
         assert_eq!(cfg.get_zone().as_deref(), Some("CN"));
         assert_eq!(cfg.get_zone_routes().len(), 2);
-        assert_eq!(cfg.get_zone_routes()[0].relays, vec!["opt-hk-1", "opt-hk-2"]);
+        assert_eq!(
+            cfg.get_zone_routes()[0].relays,
+            vec!["opt-hk-1", "opt-hk-2"]
+        );
         assert!(!cfg.get_zone_routes()[1].strict);
 
         let dumped = cfg.dump();

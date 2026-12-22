@@ -84,8 +84,8 @@ pub type Version = u32;
 
 // the cost (latency between two peers) is i32, i32::MAX is large enough.
 // Accumulating two penalized edges can exceed u32::MAX.
-pub(crate) const AVOID_RELAY_COST: u64 = i32::MAX as u64;
-pub(crate) const DISABLED_RELAY_COST: u64 = 8 * AVOID_RELAY_COST;
+const AVOID_RELAY_COST: u64 = i32::MAX as u64;
+const DISABLED_RELAY_COST: u64 = 8 * AVOID_RELAY_COST;
 
 /// Check if `child` CIDR is a subset of `parent` CIDR.
 /// Returns true if `child` is contained within `parent`, or if they are equal.
@@ -177,21 +177,17 @@ impl OspfRouteSnapshot {
     }
 }
 
-pub(crate) struct OspfRouteSnapshotLookup<'a> {
+struct OspfRouteSnapshotLookup<'a> {
     peer_infos: HashMap<PeerId, &'a RoutePeerInfo>,
     conn_map: HashMap<PeerId, &'a OspfPeerConnInfo>,
 }
 
 impl OspfRouteSnapshotLookup<'_> {
-    pub(crate) fn peer_info(&self, peer_id: PeerId) -> Option<&RoutePeerInfo> {
+    fn peer_info(&self, peer_id: PeerId) -> Option<&RoutePeerInfo> {
         self.peer_infos.get(&peer_id).copied()
     }
 
-    pub(crate) fn conn_map_entry(&self, peer_id: PeerId) -> Option<&OspfPeerConnInfo> {
-        self.conn_map.get(&peer_id).copied()
-    }
-
-    pub(crate) fn feature_flags(&self, peer_id: PeerId) -> PeerFeatureFlag {
+    fn feature_flags(&self, peer_id: PeerId) -> PeerFeatureFlag {
         self.peer_info(peer_id)
             .and_then(|info| info.feature_flag)
             .unwrap_or_default()
@@ -209,7 +205,7 @@ pub struct OspfNextHopInfo {
     pub version: Version,
 }
 
-pub(crate) type NextHopMap = DashMap<PeerId, OspfNextHopInfo>;
+type NextHopMap = DashMap<PeerId, OspfNextHopInfo>;
 
 // computed with SyncedRouteInfo snapshot. used to get next hop.
 #[derive(Debug)]
@@ -225,7 +221,6 @@ pub struct OspfRouteTable {
     cidr_peer_id_map: ArcSwap<PrefixMap<Ipv4Cidr, PeerIdVersion>>,
     cidr_v6_peer_id_map: ArcSwap<PrefixMap<Ipv6Cidr, PeerIdVersion>>,
     next_hop_map_version: AtomicVersion,
-    effective_zone_policy: ArcSwap<crate::config::ZonePolicy>,
 }
 
 impl OspfRouteTable {
@@ -240,19 +235,14 @@ impl OspfRouteTable {
             cidr_peer_id_map: ArcSwap::new(Arc::new(PrefixMap::new())),
             cidr_v6_peer_id_map: ArcSwap::new(Arc::new(PrefixMap::new())),
             next_hop_map_version: AtomicVersion::new(),
-            effective_zone_policy: ArcSwap::new(Arc::new(crate::config::ZonePolicy::default())),
         }
-    }
-
-    pub fn effective_zone_policy(&self) -> Arc<crate::config::ZonePolicy> {
-        self.effective_zone_policy.load_full()
     }
 
     pub fn get_next_hop(&self, dst_peer_id: PeerId) -> Option<OspfNextHopInfo> {
         self.get_next_hop_with_policy(dst_peer_id, NextHopPolicy::LeastHop)
     }
 
-    pub(crate) fn get_next_hop_with_policy(
+    fn get_next_hop_with_policy(
         &self,
         dst_peer_id: PeerId,
         policy: NextHopPolicy,
@@ -513,38 +503,11 @@ impl OspfRouteTable {
         }
     }
 
-    #[allow(dead_code)]
     pub fn build_from_snapshot<T: RouteCostCalculatorInterface>(
         &self,
         my_peer_id: PeerId,
         snapshot: &OspfRouteSnapshot,
         cost_calc: &T,
-    ) {
-        self.build_from_snapshot_with_zone_policy(
-            my_peer_id,
-            snapshot,
-            cost_calc,
-            &crate::config::ZonePolicy::default(),
-        );
-    }
-
-    pub fn build_from_snapshot_with_zone_policy<T: RouteCostCalculatorInterface>(
-        &self,
-        my_peer_id: PeerId,
-        snapshot: &OspfRouteSnapshot,
-        cost_calc: &T,
-        zone_policy: &crate::config::ZonePolicy,
-    ) {
-        self.build_from_snapshot_with_zone_context(my_peer_id, snapshot, cost_calc, zone_policy, None);
-    }
-
-    pub fn build_from_snapshot_with_zone_context<T: RouteCostCalculatorInterface>(
-        &self,
-        my_peer_id: PeerId,
-        snapshot: &OspfRouteSnapshot,
-        cost_calc: &T,
-        zone_policy: &crate::config::ZonePolicy,
-        local_network_secret: Option<&str>,
     ) {
         let version = snapshot.version;
         self.sync_suppressed_peer_ids(snapshot);
@@ -579,29 +542,6 @@ impl OspfRouteTable {
         }
 
         self.gen_next_hop_map_with_least_hop(&graph, &start_node, version);
-        Self::gen_next_hop_map_with_least_cost(
-            &self.least_cost_next_hops,
-            &graph,
-            &start_node,
-            version,
-        );
-        let effective_policy = crate::peers::zone_policy::resolve_effective_zone_policy(
-            snapshot,
-            zone_policy,
-            local_network_secret,
-        );
-        self.effective_zone_policy
-            .store(Arc::new(effective_policy.clone()));
-        crate::peers::zone_policy::apply_zone_routes(
-            my_peer_id,
-            &effective_policy,
-            snapshot,
-            &lookup,
-            cost_calc,
-            version,
-            &self.next_hop_map,
-            &self.least_cost_next_hops,
-        );
 
         for entry in &snapshot.peer_infos {
             if self
@@ -611,6 +551,13 @@ impl OspfRouteTable {
                 self.peer_infos.insert(entry.peer_id, entry.info.clone());
             }
         }
+
+        Self::gen_next_hop_map_with_least_cost(
+            &self.least_cost_next_hops,
+            &graph,
+            &start_node,
+            version,
+        );
         self.next_hop_map_version.set_if_larger(version);
 
         let mut new_cidr_prefix_trie = PrefixMap::new();
@@ -886,6 +833,10 @@ pub fn new_updated_self_route_peer_info(
         .and_then(|cfg| cfg.public_key().ok())
         .map(|pk| pk.as_bytes().to_vec())
         .unwrap_or_default();
+    let (zone, authoritative_zone_policy) = context
+        .zone_routing()
+        .map(|zones| zones.advertisement())
+        .unwrap_or_default();
     RoutePeerInfo {
         peer_id: my_peer_id,
         inst_id: Some(context.instance_id().into()),
@@ -919,18 +870,8 @@ pub fn new_updated_self_route_peer_info(
                 .into()
         }),
         ipv6_public_addr_lease: public_ipv6_addr_lease.map(Into::into),
-        zone: context.zone(),
-        authoritative_zone_policy: if context.zone_policy_authority() {
-            network_identity.network_secret.as_deref().map(|secret| {
-                crate::config::zone::sign_authoritative_zone_policy(
-                    context.zone_policy_version(),
-                    &context.zone_policy(),
-                    secret,
-                )
-            })
-        } else {
-            None
-        },
+        zone,
+        authoritative_zone_policy,
 
         groups: context.peer_groups(my_peer_id),
 
@@ -2937,13 +2878,17 @@ impl PeerRouteServiceImpl {
         let calc_locked = self.cost_calculator.read().unwrap();
         let route_snapshot = self.local_route_snapshot();
 
-        let network_identity = self.context.network_identity();
-        self.route_table.build_from_snapshot_with_zone_context(
+        if let Some(zones) = self.context.zone_routing() {
+            zones.update(
+                self.my_peer_id,
+                &route_snapshot,
+                calc_locked.as_ref().unwrap(),
+            );
+        }
+        self.route_table.build_from_snapshot(
             self.my_peer_id,
             &route_snapshot,
             calc_locked.as_ref().unwrap(),
-            &self.context.zone_policy(),
-            network_identity.network_secret.as_deref(),
         );
 
         drop(calc_locked);
@@ -4441,6 +4386,15 @@ impl Debug for PeerRoute {
 }
 
 impl PeerRoute {
+    // Local rules can change without changing our OSPF advertisement.
+    pub(crate) fn refresh_zone_policy(&self) {
+        if let Some(zones) = self.context.zone_routing() {
+            let costs = self.service_impl.cost_calculator.read().unwrap();
+            let snapshot = self.service_impl.local_route_snapshot();
+            zones.update(self.my_peer_id, &snapshot, costs.as_ref().unwrap());
+        }
+    }
+
     pub(crate) async fn withdraw_self_conn_info(&self) -> bool {
         if self.service_impl.stopped.load(Ordering::Acquire) {
             return true;
@@ -4923,10 +4877,6 @@ impl Route for PeerRoute {
         if self.service_impl.refresh_acl_groups().await {
             self.session_mgr.sync_now("refresh_acl_groups");
         }
-    }
-
-    fn effective_zone_policy(&self) -> Arc<crate::config::ZonePolicy> {
-        self.service_impl.route_table.effective_zone_policy()
     }
 }
 

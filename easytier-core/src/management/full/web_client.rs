@@ -438,6 +438,7 @@ fn build_heartbeat_request(
         support_manual_routes_patch: true,
         support_dns_config_patch: Some(true),
         support_port_forward_comments: true,
+        support_zone_routes: true,
     }
 }
 
@@ -753,6 +754,7 @@ mod tests {
         assert!(request.support_heartbeat_policy);
         assert!(request.support_manual_routes_patch);
         assert!(request.support_port_forward_comments);
+        assert!(request.support_zone_routes);
         assert!(!HeartbeatRequest::default().support_manual_routes_patch);
         assert_eq!(request.support_dns_config_patch, Some(true));
         assert!(

@@ -22,6 +22,8 @@ pub(crate) mod zone_policy;
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zone_forwarding_tests;
 
 use crate::packet::ZCPacket;
 use tokio::sync::mpsc::error::{SendError, TryRecvError, TrySendError};

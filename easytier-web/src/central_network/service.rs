@@ -24,7 +24,7 @@ use super::model::{
 };
 pub use super::temporary_peers::TemporaryPeerInfo;
 use crate::{
-    client_manager::ClientManager,
+    client_manager::{ClientManager, ZONE_UNSUPPORTED, requires_zone_support},
     db::{CentralIntentError, Db, UserIdInDb},
 };
 
@@ -79,8 +79,8 @@ pub struct NetworkSettings {
     pub peer_urls: Vec<String>,
     pub virtual_cidr: Option<String>,
     pub secure_mode: Option<bool>,
-    #[serde(default)]
-    pub zone_routes: Vec<easytier_core::config::ZoneRouteRule>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone_routes: Option<Vec<easytier_core::config::ZoneRouteRule>>,
 }
 
 impl NetworkSettings {
@@ -413,7 +413,7 @@ impl CentralNetworkService {
             members: Vec::new(),
             credentials: Vec::new(),
             acl_policy: None,
-            zone_routes: settings.zone_routes,
+            zone_routes: settings.zone_routes.unwrap_or_default(),
         };
         let network_id = intent.id;
         self.persist(intent).await?;
@@ -464,7 +464,9 @@ impl CentralNetworkService {
         }
         intent.virtual_cidr = request.settings.virtual_cidr;
         intent.secure_mode = request.settings.secure_mode.unwrap_or(intent.secure_mode);
-        intent.zone_routes = request.settings.zone_routes;
+        if let Some(routes) = request.settings.zone_routes {
+            intent.zone_routes = routes;
+        }
         if let Some(secret) = request.network_secret {
             intent.network_secret = secret;
         }
@@ -954,14 +956,13 @@ impl CentralNetworkService {
         let network_id = intent.id;
         let device_id = Uuid::parse_str(&member.device_id)
             .map_err(|_| CentralNetworkServiceError::Database("invalid stored device id".into()))?;
-        let online = self
+        let session = self
             .client_manager
-            .get_session_by_machine_id(user_id, &device_id)
-            .is_some();
+            .get_session_by_machine_id(user_id, &device_id);
         let mut running = None;
         let mut runtime_virtual_ipv4 = None;
         let mut error_msg = None;
-        if online {
+        if let Some(session) = &session {
             match self
                 .client_manager
                 .handle_collect_network_info((user_id, device_id), Some(vec![network_id]))
@@ -978,6 +979,14 @@ impl CentralNetworkService {
                 }
                 Err(RemoteClientError::ClientNotFound) => {}
                 Err(error) => error_msg = Some(error.to_string()),
+            }
+            if member
+                .config_override
+                .as_ref()
+                .is_some_and(requires_zone_support)
+                && session.lacks_zone_support().await
+            {
+                error_msg = Some(ZONE_UNSUPPORTED.to_owned());
             }
         }
         let credential_expiry_unix = member.credential_id.as_deref().and_then(|credential_id| {
@@ -1000,7 +1009,7 @@ impl CentralNetworkService {
                 .and_then(|device| (!device.alias.is_empty()).then(|| device.alias.clone())),
             virtual_ipv4: member.virtual_ipv4.clone(),
             allocated_ipv4: member.allocated_ipv4.clone(),
-            online,
+            online: session.is_some(),
             running,
             runtime_virtual_ipv4,
             version: device.map(|device| device.easytier_version.clone()),
@@ -1594,7 +1603,7 @@ mod tests {
             peer_urls: Vec::new(),
             virtual_cidr: Some("10.88.0.0/24".to_owned()),
             secure_mode: Some(true),
-            zone_routes: Vec::new(),
+            zone_routes: None,
         }
     }
 
@@ -1604,6 +1613,33 @@ mod tests {
             peer_urls,
             ..standalone_settings()
         }
+    }
+
+    #[tokio::test]
+    async fn network_patch_preserves_omitted_zone_routes_and_clears_explicit_empty_list() {
+        let (service, user_id, _) = service().await;
+        let mut settings = standalone_settings();
+        let rule = easytier_core::config::ZoneRouteRule::parse_cli_spec("cn<->hk=relay").unwrap();
+        settings.zone_routes = Some(vec![rule.clone()]);
+        let network = service
+            .create_network(user_id, settings, None)
+            .await
+            .unwrap();
+        let id = Uuid::parse_str(&network.network_id).unwrap();
+        let mut patch = serde_json::json!({"settings": {
+            "display_name": "Renamed", "networking_method": "Standalone"
+        }});
+        let updated = service
+            .update_network(user_id, id, serde_json::from_value(patch.clone()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(updated.zone_routes, vec![rule]);
+        patch["settings"]["zone_routes"] = serde_json::json!([]);
+        let cleared = service
+            .update_network(user_id, id, serde_json::from_value(patch).unwrap())
+            .await
+            .unwrap();
+        assert!(cleared.zone_routes.is_empty());
     }
 
     #[tokio::test]
@@ -2474,7 +2510,7 @@ mod tests {
                     peer_urls: vec!["derp://relay.example.com".to_owned()],
                     virtual_cidr: Some("10.88.0.0/24".to_owned()),
                     secure_mode: Some(true),
-                    zone_routes: Vec::new(),
+                    zone_routes: None,
                 },
                 None,
             )
@@ -2522,7 +2558,7 @@ mod tests {
                     peer_urls: vec!["derp://relay.example.com".to_owned()],
                     virtual_cidr: Some("10.88.0.0/24".to_owned()),
                     secure_mode: Some(true),
-                    zone_routes: Vec::new(),
+                    zone_routes: None,
                 },
                 None,
             )

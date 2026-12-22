@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { Button, Column, ConfirmDialog, DataTable, Dialog, Drawer, InputSwitch, InputText, Message, ProgressSpinner, ScrollPanel, Select, SelectButton, Skeleton, Tab, TabList, TabPanel, TabPanels, Tabs, Tag, useConfirm, useToast } from 'primevue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { Config, NetworkTypes, UrlListInput, Utils } from 'easytier-frontend-lib';
+import { Config, NetworkTypes, UrlListInput, Utils, ZoneRouteEditor } from 'easytier-frontend-lib';
 import AclPolicyTab from './AclPolicyTab.vue';
 import ApiClient, { type CentralNetworkDetail, type CentralNetworkMember, type NetworkCredential, type NodeAclRuleStat, type NodePeerInfo, type NodeRouteInfo, type TemporaryPeer } from '../modules/api';
 import { normalizeVirtualSubnet } from '../modules/virtual-subnet';
@@ -365,37 +365,8 @@ const loadSettingsForm = () => {
             initialNodes.value = [];
             break;
     }
-    settingsZoneRoutes.value = (network.value.zone_routes ?? []).map((rule) => ({
-        from: rule.from ?? '',
-        to: rule.to ?? '',
-        relays: [...(rule.relays ?? [])],
-        bidirectional: rule.bidirectional ?? true,
-        strict: rule.strict ?? true,
-    }));
+    settingsZoneRoutes.value = (network.value.zone_routes ?? []).map(NetworkTypes.normalizeZoneRoute);
     settingsLoaded.value = true;
-};
-
-const addSettingsZoneRoute = () => {
-    settingsZoneRoutes.value.push({
-        from: '',
-        to: '',
-        relays: [],
-        bidirectional: true,
-        strict: true,
-    });
-};
-
-const removeSettingsZoneRoute = (index: number) => {
-    settingsZoneRoutes.value.splice(index, 1);
-};
-
-const updateSettingsZoneRelays = (index: number, raw: string | undefined) => {
-    const rule = settingsZoneRoutes.value[index];
-    if (!rule) return;
-    rule.relays = (raw ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
 };
 
 const saveSettings = async () => {
@@ -413,15 +384,7 @@ const saveSettings = async () => {
             peer_urls: method === 'Manual' ? initialNodes.value : [],
             virtual_cidr: normalizeVirtualSubnet(settingsForm.value.virtual_cidr) || null,
             secure_mode: settingsForm.value.secure_mode,
-            zone_routes: settingsZoneRoutes.value
-                .map((rule) => ({
-                    from: (rule.from ?? '').trim(),
-                    to: (rule.to ?? '').trim(),
-                    relays: (rule.relays ?? []).map((r) => r.trim()).filter((r) => r.length > 0),
-                    bidirectional: rule.bidirectional ?? true,
-                    strict: rule.strict ?? true,
-                }))
-                .filter((rule) => rule.from.length > 0 || rule.to.length > 0 || rule.relays.length > 0),
+            zone_routes: NetworkTypes.toBackendZoneRoutes(settingsZoneRoutes.value),
         };
         const secret = settingsForm.value.regenerate_secret ? uuidv4()
             : settingsForm.value.network_secret !== settingsSecretBaseline.value ? settingsForm.value.network_secret.trim()
@@ -1253,47 +1216,8 @@ const switchTab = async (tab: string) => {
                         defaultUrl="tcp://:11010" :add-label="t('add_initial_node')"
                         :placeholder="t('initial_node_placeholder')" />
                 </div>
-                <div class="flex flex-col gap-2 mt-2 pt-3 border-t border-surface-200 dark:border-surface-700">
-                    <div class="flex items-center">
-                        <label>{{ t('zone_routes') }}</label>
-                        <span class="pi pi-question-circle ml-2 self-center" v-tooltip="t('zone_routes_help')"></span>
-                    </div>
-                    <div v-for="(rule, index) in settingsZoneRoutes" :key="index"
-                        class="flex flex-col gap-2 rounded border border-surface-200 dark:border-surface-700 p-3">
-                        <div class="flex flex-row gap-2 flex-wrap items-end">
-                            <div class="flex flex-col gap-1 basis-3/12 grow">
-                                <label :for="`net_zone_from_${index}`">{{ t('zone_route_from') }}</label>
-                                <InputText :id="`net_zone_from_${index}`" v-model="rule.from" placeholder="cn" />
-                            </div>
-                            <div class="flex flex-col gap-1 basis-3/12 grow">
-                                <label :for="`net_zone_to_${index}`">{{ t('zone_route_to') }}</label>
-                                <InputText :id="`net_zone_to_${index}`" v-model="rule.to" placeholder="hk" />
-                            </div>
-                            <div class="flex flex-col gap-1 basis-5/12 grow">
-                                <label :for="`net_zone_relays_${index}`">{{ t('zone_route_relays') }}</label>
-                                <InputText :id="`net_zone_relays_${index}`"
-                                    :model-value="(rule.relays ?? []).join(', ')"
-                                    @update:model-value="updateSettingsZoneRelays(index, $event)"
-                                    placeholder="opt-hk-1, opt-hk-2" />
-                            </div>
-                            <Button icon="pi pi-trash" severity="danger" text rounded @click="removeSettingsZoneRoute(index)" />
-                        </div>
-                        <div class="flex flex-row gap-6 flex-wrap items-center">
-                            <div class="flex items-center gap-2">
-                                <Checkbox :input-id="`net_zone_bidir_${index}`" v-model="rule.bidirectional" :binary="true" />
-                                <label :for="`net_zone_bidir_${index}`">{{ t('zone_route_bidirectional') }}</label>
-                            </div>
-                            <div class="flex items-center gap-2">
-                                <Checkbox :input-id="`net_zone_strict_${index}`" v-model="rule.strict" :binary="true" />
-                                <label :for="`net_zone_strict_${index}`">{{ t('zone_route_strict') }}</label>
-                            </div>
-                        </div>
-                    </div>
-                    <div>
-                        <Button icon="pi pi-plus" :label="t('zone_route_add')" severity="secondary" size="small"
-                            @click="addSettingsZoneRoute" />
-                    </div>
-                </div>
+                <ZoneRouteEditor v-model="settingsZoneRoutes" id-prefix="net_zone"
+                    class="mt-2 pt-3 border-t border-surface-200 dark:border-surface-700" />
                 <div class="flex gap-2">
                     <Button :label="t('web.common.save')" icon="pi pi-check" :loading="savingSettings" @click="saveSettings" />
                 </div>

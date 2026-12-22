@@ -535,6 +535,7 @@ impl NetworkApi {
                     support_manual_routes_patch: false,
                     support_dns_config_patch: None,
                     support_port_forward_comments: false,
+                    support_zone_routes: false,
                 }),
             };
             machines.push(ListMachineItem {

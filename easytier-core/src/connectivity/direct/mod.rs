@@ -347,9 +347,7 @@ where
                 ) && data.peer_manager.has_recent_traffic(route.peer_id, now);
                 route.peer_id != my_peer_id
                     && (static_allowed || dynamic_allowed)
-                    && data
-                        .peer_manager
-                        .allows_direct_peer(route.zone.as_deref(), &route.hostname)
+                    && data.peer_manager.allows_direct_peer(route.peer_id)
                     && !data.peer_manager.has_directly_connected_conn(route.peer_id)
                     && !data.peer_blacklist.contains(&route.peer_id)
             })

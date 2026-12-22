@@ -382,6 +382,16 @@ function applyNetworkingMethod(
   config.peers = peersFromUrls(config.peer_urls, existingPeers)
 }
 
+export function normalizeZoneRoute(rule: Partial<ZoneRouteRule>): ZoneRouteRule {
+  return {
+    from: rule.from ?? '',
+    to: rule.to ?? '',
+    relays: rule.relays ?? [],
+    bidirectional: rule.bidirectional ?? true,
+    strict: rule.strict ?? true,
+  }
+}
+
 export function normalizeNetworkConfig(config: NetworkConfig): NetworkConfig {
   const { dns, ...protoConfig } = prepareNetworkConfigForProtoJson(config)
   const normalized = NetworkConfigPb.fromJson(protoConfig as any, {
@@ -402,13 +412,7 @@ export function normalizeNetworkConfig(config: NetworkConfig): NetworkConfig {
   normalized.mapped_listeners ??= []
   normalized.port_forwards ??= []
   normalized.zone ??= ''
-  normalized.zone_routes = (normalized.zone_routes ?? []).map((rule) => ({
-    from: rule.from ?? '',
-    to: rule.to ?? '',
-    relays: rule.relays ?? [],
-    bidirectional: rule.bidirectional ?? true,
-    strict: rule.strict ?? true,
-  }))
+  normalized.zone_routes = (normalized.zone_routes ?? []).map(normalizeZoneRoute)
   normalized.zone_policy_authority ??= false
   normalized.zone_policy_version = normalizeUint64ForInput(
     normalized.zone_policy_version as any,
@@ -433,6 +437,18 @@ export function normalizeNetworkConfig(config: NetworkConfig): NetworkConfig {
   return normalized
 }
 
+export function toBackendZoneRoutes(rules: ZoneRouteRule[]) {
+  return rules
+    .map((rule) => ({
+      from: (rule.from ?? '').trim(),
+      to: (rule.to ?? '').trim(),
+      relays: (rule.relays ?? []).map((r) => r.trim()).filter((r) => r.length > 0),
+      bidirectional: rule.bidirectional ?? true,
+      strict: rule.strict ?? true,
+    }))
+    .filter((rule) => rule.from.length > 0 || rule.to.length > 0 || rule.relays.length > 0)
+}
+
 export function toBackendNetworkConfig(config: NetworkConfig): NetworkConfig {
   const { dns, ...protoConfig } = prepareNetworkConfigForProtoJson(config)
   const backend = NetworkConfigPb.fromJson(protoConfig as any, {
@@ -444,15 +460,7 @@ export function toBackendNetworkConfig(config: NetworkConfig): NetworkConfig {
   backend.instance_recv_bps_limit = toBackendUint64(config.instance_recv_bps_limit)
   const trimmedZone = (config.zone ?? '').trim()
   backend.zone = trimmedZone.length > 0 ? trimmedZone : undefined
-  backend.zone_routes = (config.zone_routes ?? [])
-    .map((rule) => ({
-      from: (rule.from ?? '').trim(),
-      to: (rule.to ?? '').trim(),
-      relays: (rule.relays ?? []).map((r) => r.trim()).filter((r) => r.length > 0),
-      bidirectional: rule.bidirectional ?? true,
-      strict: rule.strict ?? true,
-    }))
-    .filter((rule) => rule.from.length > 0 || rule.to.length > 0 || rule.relays.length > 0)
+  backend.zone_routes = toBackendZoneRoutes(config.zone_routes ?? [])
   backend.zone_policy_authority = config.zone_policy_authority ? true : undefined
   backend.zone_policy_version = toBackendUint64(config.zone_policy_version)
   if (config.acl === undefined || isAclEmpty(config.acl)) {

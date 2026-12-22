@@ -79,6 +79,7 @@ use super::{
         route_peer_info_instance_id, traffic_kind,
     },
     util::shrink_dashmap,
+    zone_policy::ZoneDecision,
 };
 use crate::foundation::stats::{CounterHandle, LabelSet, LabelType, MetricName, StatsManager};
 use crate::proto::peer_rpc::{
@@ -1284,12 +1285,16 @@ impl PeerManagerCore {
                     cidr::Ipv6Inet::new(prefix.first_address(), prefix.network_length()).unwrap()
                 },
             ),
-            zone: self.context.zone(),
+            zone: self
+                .runtime_config
+                .with_snapshot(|cfg| cfg.peer.zone.clone()),
         }
     }
 
     pub async fn list_route_snapshots(&self) -> Vec<CoreRoute> {
-        self.get_route().list_routes().await
+        let mut routes = self.get_route().list_routes().await;
+        self.context.zones.project_routes(&mut routes);
+        routes
     }
 
     pub async fn list_public_ipv6_routes(&self) -> BTreeSet<cidr::Ipv6Inet> {
@@ -1400,6 +1405,10 @@ impl PeerManagerCore {
         }
         if refresh_acl_groups {
             self.route.refresh_acl_groups().await;
+        } else if current.peer.zone_policy != published.peer.zone_policy
+            && let Some(route) = self.route_algo_inst.ospf_route()
+        {
+            route.refresh_zone_policy();
         }
         Ok((published, committed))
     }
@@ -1520,22 +1529,8 @@ impl PeerManagerCore {
         self.context.flags().disable_tcp_hole_punching
     }
 
-    pub fn allows_direct_peer(&self, remote_zone: Option<&str>, remote_hostname: &str) -> bool {
-        let local_zone = self.context.zone();
-        let local_hostname = self.context.hostname();
-        let live_policy = self.route.effective_zone_policy();
-        let local_policy = self.context.zone_policy();
-        let effective = if !live_policy.is_empty() {
-            live_policy.as_ref()
-        } else {
-            &local_policy
-        };
-        effective.allows_direct_link(
-            local_zone.as_deref(),
-            &local_hostname,
-            remote_zone,
-            remote_hostname,
-        )
+    pub(crate) fn allows_direct_peer(&self, peer_id: PeerId) -> bool {
+        self.context.zones.decision(peer_id) == ZoneDecision::Default
     }
 
     pub fn get_peer_map(&self) -> Arc<PeerMap> {
@@ -2644,13 +2639,20 @@ impl PeerOutboundPacketRouter {
             return false;
         }
 
-        let next_hop_policy = get_next_hop_policy(self.context.flags().latency_first);
-        let Some(next_hop_id) = self
-            .route
-            .get_next_hop_with_policy(dst_peer_id, next_hop_policy)
-            .await
-        else {
-            return false;
+        let next_hop_id = match self.peers.zone_decision(dst_peer_id) {
+            ZoneDecision::Block => return false,
+            ZoneDecision::Via(id) => id,
+            ZoneDecision::Default => {
+                let policy = get_next_hop_policy(self.context.flags().latency_first);
+                let Some(id) = self
+                    .route
+                    .get_next_hop_with_policy(dst_peer_id, policy)
+                    .await
+                else {
+                    return false;
+                };
+                id
+            }
         };
 
         if next_hop_id == dst_peer_id {
@@ -3606,7 +3608,10 @@ pub(crate) async fn send_msg_internal(
     let packet_type = msg.peer_manager_header().unwrap().packet_type;
     let msg_len = msg.batch_buf_len() as u64;
     let packet_count = msg.batch_len() as u64;
-    let latency_first_gateway = if is_latency_first {
+    // Apply only at the source, before either direct-send shortcut. Keep OSPF
+    // and other control traffic on the original transport.
+    let zone = peers.packet_zone_decision(&msg, dst_peer_id);
+    let latency_first_gateway = if is_latency_first && zone == ZoneDecision::Default {
         peers
             .get_gateway_peer_id(dst_peer_id, policy.clone())
             .await
@@ -3615,6 +3620,12 @@ pub(crate) async fn send_msg_internal(
         None
     };
     let send_result = async {
+        match zone {
+            ZoneDecision::Block => return Err(Error::RouteError(None)),
+            ZoneDecision::Via(_) if p2p_only => return Err(Error::RouteError(None)),
+            ZoneDecision::Via(_) => return relay_peer_map.send_msg(msg, dst_peer_id, policy).await,
+            ZoneDecision::Default => {}
+        }
         if let Some(gateway) = latency_first_gateway
             && (peers.has_peer(gateway) || foreign_network_client.has_next_hop(gateway))
         {

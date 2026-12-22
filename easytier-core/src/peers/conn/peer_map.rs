@@ -18,6 +18,7 @@ use crate::{
         context::{ArcPeerContext, NetworkIdentity, PeerEvent},
         error::Error,
         util::shrink_dashmap,
+        zone_policy::ZoneDecision,
     },
     proto::{
         core_peer::peer::{PeerConnInfo, Route as CoreRoute},
@@ -174,6 +175,25 @@ impl PeerMap {
 
     pub(crate) fn is_self(&self, peer_id: PeerId) -> bool {
         peer_id == self.my_peer_id
+    }
+
+    pub(crate) fn zone_decision(&self, dst: PeerId) -> ZoneDecision {
+        self.context
+            .zone_routing()
+            .map(|zones| zones.decision(dst))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn packet_zone_decision(&self, packet: &ZCPacket, dst: PeerId) -> ZoneDecision {
+        if packet
+            .peer_manager_header()
+            .is_some_and(|hdr| self.is_self(hdr.from_peer_id.get()))
+            && crate::peers::peer_manager::is_relay_data_zc_packet(packet)
+        {
+            self.zone_decision(dst)
+        } else {
+            ZoneDecision::Default
+        }
     }
 
     pub async fn send_msg_directly(&self, msg: ZCPacket, dst_peer_id: PeerId) -> Result<(), Error> {

@@ -46,6 +46,16 @@ use crate::db::{Db, UserIdInDb, entity::user_running_network_configs};
 
 pub(crate) use managed_config::ManagedConfigError;
 
+pub(crate) const ZONE_UNSUPPORTED: &str = "This core does not support Zone routing. Upgrade it before assigning a zone or policy authority.";
+
+pub(crate) fn requires_zone_support(config: &NetworkConfig) -> bool {
+    config
+        .zone
+        .as_deref()
+        .is_some_and(|zone| !zone.trim().is_empty())
+        || config.zone_policy_authority == Some(true)
+}
+
 const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_millis(3_500);
 const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 const MIN_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(1);
@@ -603,7 +613,8 @@ impl
             let heartbeat = session.get_heartbeat_req().await.unwrap_or_default();
             let retain_saved_dns = heartbeat.support_dns_config_patch != Some(true);
             let retain_comments = !heartbeat.support_port_forward_comments;
-            let saved = if retain_saved_dns || retain_comments || source.is_none() {
+            let retain_zone = !heartbeat.support_zone_routes;
+            let saved = if retain_saved_dns || retain_comments || retain_zone || source.is_none() {
                 self.storage
                     .db()
                     .get_network_config(identify, &inst_id.to_string())
@@ -612,7 +623,7 @@ impl
             } else {
                 None
             };
-            if (retain_saved_dns || retain_comments)
+            if (retain_saved_dns || retain_comments || retain_zone)
                 && let Some(saved) = &saved
             {
                 let mut saved = saved
@@ -620,6 +631,12 @@ impl
                     .map_err(RemoteClientError::PersistentError)?;
                 if retain_saved_dns {
                     config.dns = saved.dns;
+                }
+                if retain_zone {
+                    config.zone = saved.zone;
+                    config.zone_routes = saved.zone_routes;
+                    config.zone_policy_authority = saved.zone_policy_authority;
+                    config.zone_policy_version = saved.zone_policy_version;
                 }
                 if retain_comments {
                     for rule in &mut config.port_forwards {
@@ -1478,6 +1495,11 @@ mod tests {
         let saved = NetworkConfig {
             instance_id: Some(instance_id.to_string()),
             hostname: Some("dns-capability-host".to_owned()),
+            zone_routes: vec![
+                easytier_core::config::ZoneRouteRule::parse_cli_spec("cn<->hk=relay")
+                    .unwrap()
+                    .into(),
+            ],
             port_forwards: vec![PortForwardConfig {
                 proto: "tcp".into(),
                 bind_ip: "[::1]".into(),
@@ -1585,6 +1607,7 @@ mod tests {
                         support_manual_routes_patch: true,
                         support_dns_config_patch: Some(supported),
                         support_port_forward_comments: supported,
+                        support_zone_routes: supported,
                         running_network_instances: vec![instance_id.into()],
                         ..Default::default()
                     },
@@ -1600,6 +1623,7 @@ mod tests {
             {
                 let mut observed = requests.lock().unwrap();
                 let config = observed.runtime_config.as_mut().unwrap();
+                config.zone_routes.clear();
                 config.port_forwards[0].bind_ip = "::1".into();
                 config.port_forwards[0].dst_ip = "fe80::2".into();
                 config.port_forwards[0].comment = supported.then(|| "Observed".into());
@@ -1614,6 +1638,7 @@ mod tests {
                 .unwrap();
             assert_eq!(source, ConfigSource::User);
             assert_eq!(editable.hostname, saved.hostname);
+            assert_eq!(editable.zone_routes.is_empty(), supported);
             assert_eq!(
                 editable.port_forwards[0].comment.as_deref(),
                 Some(if supported { "Observed" } else { "Admin" })

@@ -20,8 +20,7 @@ else
 fi
 
 echo "==> Running zone & core verification tests..."
-mise exec -- cargo test -p easytier-core --lib config::zone
-mise exec -- cargo test -p easytier-core --lib peers::zone_policy
+mise exec -- cargo test -p easytier-core --lib zone
 mise exec -- cargo test -p easytier-core --lib peers::route::peer_ospf_route
 
 echo "==> Done! Current HEAD: $(git rev-parse --short HEAD)"

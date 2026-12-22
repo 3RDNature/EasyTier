@@ -971,14 +971,17 @@ async fn reconcile_desired_runtime_configs(
             continue;
         }
 
-        let desired_config = match serde_json::from_str::<NetworkConfig>(&config.network_config) {
+        let desired_config = match serde_json::from_str(&config.network_config)
+            .map_err(anyhow::Error::from)
+            .and_then(|config| config_for_core(config, &round.req))
+        {
             Ok(cfg) => cfg,
             Err(e) => {
                 tracing::error!(
                     user_id = ?round.user_id,
                     machine_id = ?round.machine_id,
                     instance_id = %config.network_instance_id,
-                    "Failed to deserialize network config, skipping: {:?}",
+                    "Failed to prepare network config, skipping: {:?}",
                     e
                 );
                 if source == PersistedConfigSource::Web {
@@ -989,7 +992,6 @@ async fn reconcile_desired_runtime_configs(
             }
         };
 
-        let desired_config = config_for_core(desired_config, &round.req);
         let action_result = if should_reconcile_running_web_config {
             reconcile_running_web_config(
                 context,
@@ -1063,15 +1065,28 @@ async fn reconcile_desired_runtime_configs(
     outcome
 }
 
-// Only project the runtime copy. The stored Web config retains comments for
-// the editor and for the first reconcile after a core upgrade.
-fn config_for_core(mut config: NetworkConfig, heartbeat: &HeartbeatRequest) -> NetworkConfig {
+// Project only the runtime copy; preserve the saved config for editing and core upgrades.
+fn config_for_core(
+    mut config: NetworkConfig,
+    heartbeat: &HeartbeatRequest,
+) -> anyhow::Result<NetworkConfig> {
+    if !heartbeat.support_zone_routes {
+        anyhow::ensure!(
+            !crate::client_manager::requires_zone_support(&config),
+            crate::client_manager::ZONE_UNSUPPORTED
+        );
+        // Central rules are injected into every member, including plain upstream relays.
+        config.zone = None;
+        config.zone_routes.clear();
+        config.zone_policy_authority = None;
+        config.zone_policy_version = None;
+    }
     if !heartbeat.support_port_forward_comments {
         for forward in &mut config.port_forwards {
             forward.comment = None;
         }
     }
-    config
+    Ok(config)
 }
 
 async fn reconcile_running_web_config(
@@ -2245,7 +2260,7 @@ mod tests {
         let mut saved = observed.clone();
         saved.port_forwards[0].comment = Some("Admin".into());
         let mut cache = SessionRuntimeConfigCache::default();
-        let legacy = config_for_core(saved.clone(), &HeartbeatRequest::default());
+        let legacy = config_for_core(saved.clone(), &HeartbeatRequest::default()).unwrap();
         remember_if_runtime_matches_desired("managed", &legacy, observed, &mut cache, true)
             .unwrap();
         assert!(matches!(
@@ -2258,11 +2273,45 @@ mod tests {
                 support_port_forward_comments: true,
                 ..Default::default()
             },
-        );
+        )
+        .unwrap();
         assert!(matches!(
             cache.plan("managed", upgraded, true, true).unwrap(),
             Some(runtime_reconcile::RuntimeReconcileAction::Patch(_))
         ));
+    }
+
+    #[test]
+    fn legacy_relay_converges_but_zone_participants_require_support() {
+        let observed = config_with_port_forwards(Vec::new());
+        let mut saved = observed.clone();
+        saved.zone_routes.push(
+            easytier_core::config::ZoneRouteRule::parse_cli_spec("cn<->hk=relay")
+                .unwrap()
+                .into(),
+        );
+        saved.zone_policy_version = Some(2);
+        let legacy = HeartbeatRequest::default();
+        let projected = config_for_core(saved.clone(), &legacy).unwrap();
+        assert_eq!(projected, observed);
+        let mut cache = SessionRuntimeConfigCache::default();
+        remember_if_runtime_matches_desired("relay", &projected, observed, &mut cache, true)
+            .unwrap();
+        assert!(matches!(
+            cache.plan("relay", projected, true, true).unwrap(),
+            Some(runtime_reconcile::RuntimeReconcileAction::Unchanged(_))
+        ));
+
+        saved.zone_policy_authority = Some(true);
+        assert!(config_for_core(saved.clone(), &legacy).is_err());
+        saved.zone_policy_authority = None;
+        saved.zone = Some("cn".into());
+        assert!(config_for_core(saved.clone(), &legacy).is_err());
+        let upgraded = HeartbeatRequest {
+            support_zone_routes: true,
+            ..Default::default()
+        };
+        assert_eq!(config_for_core(saved.clone(), &upgraded).unwrap(), saved);
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::{
         foreign_network::client::ForeignNetworkClient,
         route::{NextHopPolicy, RoutePeerIdentity},
         util::shrink_dashmap,
+        zone_policy::ZoneDecision,
     },
     proto::peer_rpc::{PeerConnSessionActionPb, RelayNoiseMsg1Pb, RelayNoiseMsg2Pb},
 };
@@ -89,10 +90,26 @@ impl RelayRouteTransport for PeerMapRelayRouteTransport {
 
     async fn send_msg_to_next_hop(
         &self,
-        msg: ZCPacket,
+        mut msg: ZCPacket,
         dst_peer_id: PeerId,
         policy: NextHopPolicy,
     ) -> Result<(), Error> {
+        // Recheck when flushing packets buffered for a secure relay session.
+        match self.peer_map.packet_zone_decision(&msg, dst_peer_id) {
+            ZoneDecision::Block => return Err(Error::RouteError(None)),
+            ZoneDecision::Via(relay) => {
+                // The second leg must use the relay's live direct link, even
+                // when latency-first would send the packet back to its source.
+                msg.for_each_packet_mut(|packet| {
+                    packet
+                        .mut_peer_manager_header()
+                        .unwrap()
+                        .set_latency_first(false);
+                });
+                return self.peer_map.send_msg_directly(msg, relay).await;
+            }
+            ZoneDecision::Default => {}
+        }
         let Some(next_hop) = self.peer_map.get_gateway_peer_id(dst_peer_id, policy).await else {
             return Err(Error::RouteError(Some(format!(
                 "next hop not found in route for peer {dst_peer_id:?}"

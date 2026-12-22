@@ -203,10 +203,6 @@ pub trait Route {
     async fn dump(&self) -> String {
         "this route implementation does not support dump".to_string()
     }
-
-    fn effective_zone_policy(&self) -> Arc<crate::config::ZonePolicy> {
-        Arc::new(crate::config::ZonePolicy::default())
-    }
 }
 
 pub type ArcRoute = Arc<dyn Route + Send + Sync>;

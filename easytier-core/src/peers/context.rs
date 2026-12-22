@@ -39,6 +39,7 @@ use crate::{
         credential_manager::{CredentialManager, CredentialStorage},
         util::shrink_dashmap,
         whitelist::check_network_in_relay_whitelist,
+        zone_policy::ZoneRouting,
     },
     tunnel::mpsc::NETWORK_QUEUE_SLOTS,
 };
@@ -285,6 +286,7 @@ pub(crate) struct CorePeerContextAdapters {
 /// runtime resources.
 pub(crate) struct CorePeerContext {
     config: CoreRuntimeConfigStore,
+    pub(super) zones: ZoneRouting,
     foreign_parent: Option<CoreRuntimeConfigStore>,
     avoid_relay_data_preference: AtomicBool,
     stun_info_source: Option<Arc<dyn PeerStunInfoSource>>,
@@ -344,6 +346,7 @@ impl CorePeerContext {
             instance_recv_limiter: Arc::new(ArcSwapOption::new(
                 config.snapshot().peer.instance_recv_bucket(),
             )),
+            zones: ZoneRouting::new(config.clone()),
             config,
             foreign_parent: None,
             avoid_relay_data_preference,
@@ -361,22 +364,6 @@ impl CorePeerContext {
 
     fn snapshot(&self) -> Arc<PeerRuntimeSnapshot> {
         self.config.snapshot().peer.clone()
-    }
-
-    pub(crate) fn zone(&self) -> Option<String> {
-        self.snapshot().zone.clone()
-    }
-
-    pub(crate) fn zone_policy(&self) -> crate::config::ZonePolicy {
-        self.snapshot().zone_policy.clone()
-    }
-
-    pub(crate) fn zone_policy_authority(&self) -> bool {
-        self.snapshot().zone_policy_authority
-    }
-
-    pub(crate) fn zone_policy_version(&self) -> u64 {
-        self.snapshot().zone_policy_version
     }
 
     pub(crate) fn runtime_config_store(&self) -> CoreRuntimeConfigStore {
@@ -725,20 +712,8 @@ pub(crate) trait PeerContext: Send + Sync {
         None
     }
 
-    fn zone(&self) -> Option<String> {
+    fn zone_routing(&self) -> Option<&ZoneRouting> {
         None
-    }
-
-    fn zone_policy(&self) -> crate::config::ZonePolicy {
-        crate::config::ZonePolicy::default()
-    }
-
-    fn zone_policy_authority(&self) -> bool {
-        false
-    }
-
-    fn zone_policy_version(&self) -> u64 {
-        0
     }
 
     fn is_ip_in_same_network(&self, _ip: &IpAddr) -> bool {
@@ -996,20 +971,8 @@ impl PeerContext for CorePeerContext {
         self.public_ipv6_state.advertised_ipv6_public_addr_prefix()
     }
 
-    fn zone(&self) -> Option<String> {
-        CorePeerContext::zone(self)
-    }
-
-    fn zone_policy(&self) -> crate::config::ZonePolicy {
-        CorePeerContext::zone_policy(self)
-    }
-
-    fn zone_policy_authority(&self) -> bool {
-        CorePeerContext::zone_policy_authority(self)
-    }
-
-    fn zone_policy_version(&self) -> u64 {
-        CorePeerContext::zone_policy_version(self)
+    fn zone_routing(&self) -> Option<&ZoneRouting> {
+        Some(&self.zones)
     }
 
     fn is_ip_in_same_network(&self, ip: &IpAddr) -> bool {

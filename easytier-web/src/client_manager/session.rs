@@ -570,6 +570,7 @@ impl SessionRpcService {
     fn same_reconcile_capabilities(a: &HeartbeatRequest, b: &HeartbeatRequest) -> bool {
         (a.support_dns_config_patch == Some(true)) == (b.support_dns_config_patch == Some(true))
             && a.support_port_forward_comments == b.support_port_forward_comments
+            && a.support_zone_routes == b.support_zone_routes
     }
 
     fn store_latest_heartbeat_req(
@@ -1161,6 +1162,15 @@ impl Session {
 
     pub async fn get_heartbeat_req(&self) -> Option<HeartbeatRequest> {
         self.data.read().await.req()
+    }
+
+    pub(crate) async fn lacks_zone_support(&self) -> bool {
+        self.data
+            .read()
+            .await
+            .req
+            .as_ref()
+            .is_some_and(|req| !req.support_zone_routes)
     }
 
     pub(crate) async fn applied_config_revision(&self) -> Option<String> {
