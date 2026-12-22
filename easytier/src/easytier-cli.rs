@@ -2503,7 +2503,11 @@ impl<'a> CommandHandler<'a> {
             let mut items = vec![RouteTableItem {
                 ipv4: data.node_info.ipv4_addr.clone(),
                 hostname: data.node_info.hostname.clone(),
-                zone: data.node_info.zone.clone().unwrap_or_else(|| "-".to_string()),
+                zone: data
+                    .node_info
+                    .zone
+                    .clone()
+                    .unwrap_or_else(|| "-".to_string()),
                 proxy_cidrs: data.node_info.proxy_cidrs.join(", "),
                 next_hop_ipv4: "-".to_string(),
                 next_hop_hostname: "Local".to_string(),
