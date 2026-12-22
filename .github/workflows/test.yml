@@ -3,9 +3,9 @@ name: EasyTier Test
 on:
   workflow_dispatch:
   push:
-    branches: [ "develop", "main", "releases/**" ]
+    branches: [ "develop", "main", "zoned", "releases/**" ]
   pull_request:
-    branches: [ "develop", "main" ]
+    branches: [ "develop", "main", "zoned" ]
     types: [ opened, synchronize, reopened, ready_for_review ]
 
 concurrency:

@@ -1,16 +1,17 @@
 name: EasyTier Mobile
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
-    branches: ["develop", "main", "releases/**"]
+    branches: ["develop", "main", "zoned", "releases/**"]
   pull_request:
-    branches: ["develop", "main"]
+    branches: ["develop", "main", "zoned"]
     types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   # A new PR or branch push must not cancel a full build.
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'releases/')) && 'full' || 'check' }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-mobile-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.ref_name, 'releases/')) && 'full' || 'check' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -34,7 +35,7 @@ jobs:
         "easytier-web/frontend-lib/**", ".github/workflows/mobile.yml",
         ".github/actions/**"]
     outputs:
-      full_build: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'releases/') }}
+      full_build: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.ref_name, 'releases/') }}
       # Release builds must run even if they only change release metadata.
       should_skip: >-
         ${{
@@ -46,11 +47,12 @@ jobs:
             )
           ) &&
           github.event_name != 'workflow_dispatch' &&
+          github.ref_type != 'tag' &&
           !startsWith(github.ref_name, 'releases/')
         }}
     steps:
       - id: skip_check
-        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref_name, 'releases/')
+        if: github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && !startsWith(github.ref_name, 'releases/')
         uses: fkirc/skip-duplicate-actions@v5
         with:
           concurrent_skipping: 'same_content_newer'

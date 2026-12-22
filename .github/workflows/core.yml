@@ -1,21 +1,22 @@
 name: EasyTier Core
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       sign_windows:
         description: Submit Windows artifacts for SignPath test signing
         type: boolean
-        default: true
+        default: false
   push:
-    branches: [ "develop", "main", "releases/**" ]
+    branches: ["develop", "main", "zoned", "releases/**"]
   pull_request:
-    branches: [ "develop", "main" ]
+    branches: ["develop", "main", "zoned"]
     types: [ opened, synchronize, reopened, ready_for_review ]
 
 concurrency:
   # A new PR or branch push must not cancel a full build.
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'releases/')) && 'full' || 'check' }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-core-${{ (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.ref_name, 'releases/')) && 'full' || 'check' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -46,7 +47,7 @@ jobs:
         "easytier-core/Cargo.toml", "easytier-proto/Cargo.toml",
         ".github/workflows/core.yml", ".github/actions/prepare-pnpm/**"]
     outputs:
-      full_build: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'releases/') }}
+      full_build: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.ref_name, 'releases/') }}
       frontend_changed: ${{ steps.path_filter.outputs.frontend }}
       # Release builds must run even if they only change release metadata.
       should_skip: >-
@@ -59,11 +60,12 @@ jobs:
             )
           ) &&
           github.event_name != 'workflow_dispatch' &&
+          github.ref_type != 'tag' &&
           !startsWith(github.ref_name, 'releases/')
         }}
     steps:
       - id: skip_check
-        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref_name, 'releases/')
+        if: github.event_name != 'workflow_dispatch' && github.ref_type != 'tag' && !startsWith(github.ref_name, 'releases/')
         uses: fkirc/skip-duplicate-actions@v5
         with:
           concurrent_skipping: 'same_content_newer'

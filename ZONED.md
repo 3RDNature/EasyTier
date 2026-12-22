@@ -76,6 +76,14 @@ mise exec -- cargo test -p easytier-web --bins
 pnpm --dir easytier-web/frontend-lib test
 ```
 
+## 编译与分发
+
+将 `zoned` 推到 GitHub 并设为默认分支，启用 Actions。普通 push 和以 `zoned` 为目标的 PR 运行上游检查，不生成分发包。
+
+- **按需编译**：在 Actions → **EasyTier Zoned** → Run workflow 选择 `zoned` 和 `core`（默认，含 CLI、Web 和 Magisk）、`gui`、`mobile` 或 `all`。从本次运行的 Artifacts 下载各平台产物。
+- **版本分发**：在待发布提交上创建并推送 `zoned-v*` 标签，例如 `git tag zoned-v2.7.1-1` 后运行 `git push origin zoned-v2.7.1-1`。三组构建都成功后生成含 `SHA256SUMS` 的 GitHub Release 草稿；检查产物后手动发布。标签只标记分发版本，不修改应用内部版本号。
+- **签名**：Zoned 入口不传递仓库签名密钥，不提交 Windows SignPath 或 macOS 公证。Android 沿用上游仓库中的签名配置，正式分发前请替换为自己的私有签名密钥。
+
 ## 追踪 EasyTier 上游更新
 
 本仓库将官方仓库设为 `upstream`，所有定制改动集中于独立模块（`easytier-core/src/config/zone.rs`、`easytier-core/src/peers/zone_policy.rs`）及少量极薄 Hook：

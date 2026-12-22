@@ -1,0 +1,66 @@
+name: EasyTier Zoned
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Distribution to build
+        type: choice
+        required: true
+        default: core
+        options: [core, gui, mobile, all]
+  push:
+    tags: ['zoned-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    if: github.event_name == 'push' || inputs.component == 'all' || inputs.component == 'core'
+    uses: ./.github/workflows/core.yml
+
+  gui:
+    if: github.event_name == 'push' || inputs.component == 'all' || inputs.component == 'gui'
+    uses: ./.github/workflows/gui.yml
+
+  mobile:
+    if: github.event_name == 'push' || inputs.component == 'all' || inputs.component == 'mobile'
+    uses: ./.github/workflows/mobile.yml
+
+  draft:
+    if: github.event_name == 'push'
+    needs: [core, gui, mobile]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+      - name: Package distributions and compute SHA256SUMS
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('node:fs/promises');
+            const { packageAssets } = require('./.github/scripts/nightly-release.js');
+            const artifacts = { core: [], gui: [], mobile: [] };
+            for (const name of await fs.readdir('artifacts')) {
+              const group = name.startsWith('easytier-gui-') ? 'gui' :
+                            name.startsWith('easytier-mobile-') ? 'mobile' : 'core';
+              artifacts[group].push({ name });
+            }
+            for (const [group, files] of Object.entries(artifacts)) {
+              if (!files.length) throw new Error(`Missing ${group} artifacts`);
+            }
+            const build = { version: process.env.GITHUB_REF_NAME, artifacts };
+            await packageAssets({ build, source: 'artifacts', directory: 'assets' });
+      - name: Create draft for the pushed tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag --draft \
+            --title "EasyTier $GITHUB_REF_NAME" --generate-notes
