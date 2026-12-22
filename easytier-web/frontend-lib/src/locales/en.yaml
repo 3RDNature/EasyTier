@@ -188,6 +188,18 @@ peer_info: Peer Info
 route_cost: Route Cost
 tunnel_proto: Protocol
 hostname: Hostname
+zone: Zone
+zone_placeholder: "e.g. cn, hk, jp, us (leave blank for default)"
+zone_help: Logical zone for this node; zone pairs without a rule still connect directly by default
+zone_routing: Zone Routing
+zone_routes: Cross-Zone Relay Rules
+zone_routes_help: Force traffic between two zones through designated optimized relay hostnames (comma-separated primary/backup order); unconstrained zone pairs remain direct
+zone_route_from: From Zone
+zone_route_to: To Zone
+zone_route_relays: Optimized relay hostnames (comma-separated, primary first)
+zone_route_bidirectional: Bidirectional
+zone_route_strict: Strict (fail-closed)
+zone_route_add: Add Zone Rule
 latency: Latency
 upload_bytes: Upload
 download_bytes: Download

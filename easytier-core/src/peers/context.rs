@@ -86,6 +86,8 @@ pub struct PeerRuntimeSnapshotInput {
     pub ospf_update_my_foreign_network_interval_sec: u64,
     pub max_direct_conns_per_peer_in_foreign_network: usize,
     pub hmac_secret_digest: bool,
+    pub zone: Option<String>,
+    pub zone_policy: crate::config::ZonePolicy,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -135,6 +137,8 @@ impl PeerRuntimeSnapshot {
             ospf_update_my_foreign_network_interval_sec,
             max_direct_conns_per_peer_in_foreign_network,
             hmac_secret_digest,
+            zone,
+            zone_policy,
         } = input;
         let feature_flags = PeerFeatureFlag {
             kcp_input: !flags.disable_kcp_input,
@@ -193,6 +197,8 @@ impl PeerRuntimeSnapshot {
             ospf_update_my_foreign_network_interval_sec,
             max_direct_conns_per_peer_in_foreign_network,
             hmac_secret_digest,
+            zone,
+            zone_policy,
         }
     }
 
@@ -349,6 +355,14 @@ impl CorePeerContext {
 
     fn snapshot(&self) -> Arc<PeerRuntimeSnapshot> {
         self.config.snapshot().peer.clone()
+    }
+
+    pub(crate) fn zone(&self) -> Option<String> {
+        self.snapshot().zone.clone()
+    }
+
+    pub(crate) fn zone_policy(&self) -> crate::config::ZonePolicy {
+        self.snapshot().zone_policy.clone()
     }
 
     pub(crate) fn runtime_config_store(&self) -> CoreRuntimeConfigStore {
@@ -697,6 +711,14 @@ pub(crate) trait PeerContext: Send + Sync {
         None
     }
 
+    fn zone(&self) -> Option<String> {
+        None
+    }
+
+    fn zone_policy(&self) -> crate::config::ZonePolicy {
+        crate::config::ZonePolicy::default()
+    }
+
     fn is_ip_in_same_network(&self, _ip: &IpAddr) -> bool {
         false
     }
@@ -950,6 +972,14 @@ impl PeerContext for CorePeerContext {
 
     fn advertised_ipv6_public_addr_prefix(&self) -> Option<Ipv6Cidr> {
         self.public_ipv6_state.advertised_ipv6_public_addr_prefix()
+    }
+
+    fn zone(&self) -> Option<String> {
+        CorePeerContext::zone(self)
+    }
+
+    fn zone_policy(&self) -> crate::config::ZonePolicy {
+        CorePeerContext::zone_policy(self)
     }
 
     fn is_ip_in_same_network(&self, ip: &IpAddr) -> bool {
@@ -1254,6 +1284,8 @@ pub(crate) mod tests {
             ospf_update_my_foreign_network_interval_sec: 17,
             max_direct_conns_per_peer_in_foreign_network: 5,
             hmac_secret_digest: true,
+            zone: None,
+            zone_policy: crate::config::ZonePolicy::default(),
         }
     }
 

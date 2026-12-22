@@ -178,7 +178,7 @@ const removeMember = (member: CentralNetworkMember) => {
 
 const editMemberVisible = ref(false);
 const editingMember = ref<CentralNetworkMember | undefined>(undefined);
-const editMemberForm = ref({ hostname_override: '', virtual_ipv4: '' });
+const editMemberForm = ref({ hostname_override: '', virtual_ipv4: '', zone: '' });
 const editProxyCidrs = ref<string[]>([]);
 const proxyCidrInput = ref('');
 const savingMember = ref(false);
@@ -234,6 +234,7 @@ const openEditMember = (member: CentralNetworkMember) => {
     editMemberForm.value = {
         hostname_override: member.hostname_override ?? '',
         virtual_ipv4: member.virtual_ipv4 ?? '',
+        zone: member.zone ?? '',
     };
     editProxyCidrs.value = [...(member.proxy_cidrs ?? [])];
     proxyCidrInput.value = '';
@@ -290,6 +291,7 @@ const saveMember = async () => {
         await api?.update_network_member(networkId.value, editingMember.value.device_id, {
             hostname_override: editMemberForm.value.hostname_override.trim(),
             virtual_ipv4: editMemberForm.value.virtual_ipv4.trim(),
+            zone: editMemberForm.value.zone.trim(),
             proxy_cidrs: [...editProxyCidrs.value],
         });
         editMemberVisible.value = false;
@@ -940,6 +942,12 @@ const switchTab = async (tab: string) => {
                                 <span v-else class="muted">{{ t('virtual_ipv4_dhcp') }}</span>
                             </template>
                         </Column>
+                        <Column :header="t('zone')" style="width: 7rem">
+                            <template #body="{ data }">
+                                <Tag v-if="data.zone" severity="info" :value="data.zone" class="font-mono" />
+                                <span v-else class="muted">—</span>
+                            </template>
+                        </Column>
                         <Column :header="t('web.device.version')" style="width: 6rem">
                             <template #body="{ data }"><span class="muted">v{{ data.version?.split('-')[0] ?? '?' }}</span></template>
                         </Column>
@@ -1277,6 +1285,12 @@ const switchTab = async (tab: string) => {
                                 <label for="edit-virtual-ipv4">{{ t('web.network_detail.static_ip') }}</label>
                                 <InputText id="edit-virtual-ipv4" v-model="editMemberForm.virtual_ipv4" placeholder="10.126.126.10" />
                                 <div class="text-xs text-500">{{ t('web.network_detail.static_ip_hint') }}</div>
+                            </div>
+                            <div class="flex flex-col gap-1">
+                                <label for="edit-member-zone">{{ t('zone') }}</label>
+                                <InputText id="edit-member-zone" v-model="editMemberForm.zone"
+                                    :placeholder="t('zone_placeholder')" />
+                                <div class="text-xs text-500">{{ t('zone_help') }}</div>
                             </div>
 
                             <div class="flex flex-col gap-2">

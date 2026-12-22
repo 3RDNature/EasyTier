@@ -116,6 +116,10 @@ message NetworkConfig {
   optional bool enable_udp_fec = 78;
   optional bool enable_udp_fec_kcp = 79;
   optional bool enable_udp_fec_quic = 80;
+
+  // EasyTier-Zoned: node zone attribute and cross-zone relay routing rules.
+  optional string zone = 200;
+  repeated common.ZoneRouteRule zone_routes = 201;
 }
 
 message ManagedCredentialConfig {
@@ -170,6 +174,7 @@ message MyNodeInfo {
   optional string vpn_portal_cfg = 7 [deprecated = true];
   uint32 peer_id = 8;
   common.Ipv6Inet virtual_ipv6 = 9;
+  optional string zone = 200;
 }
 
 message NetworkInstanceRunningInfo {

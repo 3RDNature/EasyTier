@@ -600,6 +600,7 @@ where
                 ip_list: Some(snapshot.ip_list),
                 public_ipv6_addr: snapshot.public_ipv6_addr.map(Into::into),
                 ipv6_public_addr_prefix: snapshot.ipv6_public_addr_prefix.map(Into::into),
+                zone: snapshot.zone,
             }),
         })
     }

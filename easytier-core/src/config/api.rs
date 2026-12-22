@@ -127,6 +127,12 @@ pub fn network_config_from_toml(config: &TomlConfig) -> NetworkConfig {
 
     set_network_flags(&mut result, config.get_flags_patch());
     result.acl = config.get_acl();
+    result.zone = config.get_zone();
+    result.zone_routes = config
+        .get_zone_routes()
+        .into_iter()
+        .map(Into::into)
+        .collect();
 
     result
 }

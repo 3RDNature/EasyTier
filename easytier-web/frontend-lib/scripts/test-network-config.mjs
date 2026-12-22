@@ -271,6 +271,16 @@ function allFieldFixture() {
     disable_relay_data: true,
     enable_udp_broadcast_relay: true,
     socket_mark: 1234,
+    zone: 'cn',
+    zone_routes: [
+      {
+        from: 'cn',
+        to: 'hk',
+        relays: ['opt-hk-1', 'opt-hk-2'],
+        bidirectional: true,
+        strict: true,
+      },
+    ],
   }
 }
 
@@ -313,6 +323,16 @@ function assertFullFieldRoundTrip() {
   assert.deepEqual(backend.vpn_portal_config.clients[0].groups, ['ops'])
   assert.equal(backend.secure_mode.enabled, true)
   assert.equal(backend.secure_mode.local_private_key, 'private-key')
+  assert.equal(backend.zone, 'cn')
+  assert.deepEqual(backend.zone_routes, [
+    {
+      from: 'cn',
+      to: 'hk',
+      relays: ['opt-hk-1', 'opt-hk-2'],
+      bidirectional: true,
+      strict: true,
+    },
+  ])
   assert.equal(backend.acl.acl_v1.chains[0].chain_type, 'Forward')
   assert.equal(backend.acl.acl_v1.chains[0].default_action, 'Drop')
   assert.equal(backend.acl.acl_v1.chains[0].rules[0].protocol, 'TCP')

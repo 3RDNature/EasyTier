@@ -84,8 +84,8 @@ pub type Version = u32;
 
 // the cost (latency between two peers) is i32, i32::MAX is large enough.
 // Accumulating two penalized edges can exceed u32::MAX.
-const AVOID_RELAY_COST: u64 = i32::MAX as u64;
-const DISABLED_RELAY_COST: u64 = 8 * AVOID_RELAY_COST;
+pub(crate) const AVOID_RELAY_COST: u64 = i32::MAX as u64;
+pub(crate) const DISABLED_RELAY_COST: u64 = 8 * AVOID_RELAY_COST;
 
 /// Check if `child` CIDR is a subset of `parent` CIDR.
 /// Returns true if `child` is contained within `parent`, or if they are equal.
@@ -177,17 +177,21 @@ impl OspfRouteSnapshot {
     }
 }
 
-struct OspfRouteSnapshotLookup<'a> {
+pub(crate) struct OspfRouteSnapshotLookup<'a> {
     peer_infos: HashMap<PeerId, &'a RoutePeerInfo>,
     conn_map: HashMap<PeerId, &'a OspfPeerConnInfo>,
 }
 
 impl OspfRouteSnapshotLookup<'_> {
-    fn peer_info(&self, peer_id: PeerId) -> Option<&RoutePeerInfo> {
+    pub(crate) fn peer_info(&self, peer_id: PeerId) -> Option<&RoutePeerInfo> {
         self.peer_infos.get(&peer_id).copied()
     }
 
-    fn feature_flags(&self, peer_id: PeerId) -> PeerFeatureFlag {
+    pub(crate) fn conn_map_entry(&self, peer_id: PeerId) -> Option<&OspfPeerConnInfo> {
+        self.conn_map.get(&peer_id).copied()
+    }
+
+    pub(crate) fn feature_flags(&self, peer_id: PeerId) -> PeerFeatureFlag {
         self.peer_info(peer_id)
             .and_then(|info| info.feature_flag)
             .unwrap_or_default()
@@ -205,7 +209,7 @@ pub struct OspfNextHopInfo {
     pub version: Version,
 }
 
-type NextHopMap = DashMap<PeerId, OspfNextHopInfo>;
+pub(crate) type NextHopMap = DashMap<PeerId, OspfNextHopInfo>;
 
 // computed with SyncedRouteInfo snapshot. used to get next hop.
 #[derive(Debug)]
@@ -242,7 +246,7 @@ impl OspfRouteTable {
         self.get_next_hop_with_policy(dst_peer_id, NextHopPolicy::LeastHop)
     }
 
-    fn get_next_hop_with_policy(
+    pub(crate) fn get_next_hop_with_policy(
         &self,
         dst_peer_id: PeerId,
         policy: NextHopPolicy,
@@ -503,11 +507,27 @@ impl OspfRouteTable {
         }
     }
 
+    #[allow(dead_code)]
     pub fn build_from_snapshot<T: RouteCostCalculatorInterface>(
         &self,
         my_peer_id: PeerId,
         snapshot: &OspfRouteSnapshot,
         cost_calc: &T,
+    ) {
+        self.build_from_snapshot_with_zone_policy(
+            my_peer_id,
+            snapshot,
+            cost_calc,
+            &crate::config::ZonePolicy::default(),
+        );
+    }
+
+    pub fn build_from_snapshot_with_zone_policy<T: RouteCostCalculatorInterface>(
+        &self,
+        my_peer_id: PeerId,
+        snapshot: &OspfRouteSnapshot,
+        cost_calc: &T,
+        zone_policy: &crate::config::ZonePolicy,
     ) {
         let version = snapshot.version;
         self.sync_suppressed_peer_ids(snapshot);
@@ -542,6 +562,22 @@ impl OspfRouteTable {
         }
 
         self.gen_next_hop_map_with_least_hop(&graph, &start_node, version);
+        Self::gen_next_hop_map_with_least_cost(
+            &self.least_cost_next_hops,
+            &graph,
+            &start_node,
+            version,
+        );
+        crate::peers::zone_policy::apply_zone_routes(
+            my_peer_id,
+            zone_policy,
+            snapshot,
+            &lookup,
+            cost_calc,
+            version,
+            &self.next_hop_map,
+            &self.least_cost_next_hops,
+        );
 
         for entry in &snapshot.peer_infos {
             if self
@@ -551,13 +587,6 @@ impl OspfRouteTable {
                 self.peer_infos.insert(entry.peer_id, entry.info.clone());
             }
         }
-
-        Self::gen_next_hop_map_with_least_cost(
-            &self.least_cost_next_hops,
-            &graph,
-            &start_node,
-            version,
-        );
         self.next_hop_map_version.set_if_larger(version);
 
         let mut new_cidr_prefix_trie = PrefixMap::new();
@@ -813,6 +842,7 @@ fn new_route_peer_info_with_version(easytier_version: String) -> RoutePeerInfo {
         trusted_credential_pubkeys: Vec::new(),
         ipv6_public_addr_prefix: None,
         ipv6_public_addr_lease: None,
+        zone: None,
     }
 }
 
@@ -864,6 +894,7 @@ pub fn new_updated_self_route_peer_info(
                 .into()
         }),
         ipv6_public_addr_lease: public_ipv6_addr_lease.map(Into::into),
+        zone: context.zone(),
 
         groups: context.peer_groups(my_peer_id),
 
@@ -2870,10 +2901,11 @@ impl PeerRouteServiceImpl {
         let calc_locked = self.cost_calculator.read().unwrap();
         let route_snapshot = self.local_route_snapshot();
 
-        self.route_table.build_from_snapshot(
+        self.route_table.build_from_snapshot_with_zone_policy(
             self.my_peer_id,
             &route_snapshot,
             calc_locked.as_ref().unwrap(),
+            &self.context.zone_policy(),
         );
 
         drop(calc_locked);

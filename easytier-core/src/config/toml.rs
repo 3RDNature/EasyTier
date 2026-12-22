@@ -203,6 +203,16 @@ pub trait ConfigLoader: Send + Sync {
     }
     fn set_network_config_source(&self, _source: Option<ConfigSource>) {}
 
+    fn get_zone(&self) -> Option<String> {
+        None
+    }
+    fn set_zone(&self, _zone: Option<String>) {}
+
+    fn get_zone_routes(&self) -> Vec<super::ZoneRouteRule> {
+        Vec::new()
+    }
+    fn set_zone_routes(&self, _routes: Vec<super::ZoneRouteRule>) {}
+
     fn dump(&self) -> String;
     fn dump_redacted(&self) -> String {
         self.dump()
@@ -496,6 +506,10 @@ struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     managed_credentials: Vec<ManagedCredentialConfig>,
     source: Option<ConfigSourceConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    zone_route: Vec<super::ZoneRouteRule>,
 }
 
 #[cfg(feature = "rich-config-errors")]
@@ -1025,6 +1039,22 @@ impl ConfigLoader for TomlConfig {
 
     fn set_acl(&self, acl: Option<Acl>) {
         self.config.lock().unwrap().acl = acl;
+    }
+
+    fn get_zone(&self) -> Option<String> {
+        self.config.lock().unwrap().zone.clone()
+    }
+
+    fn set_zone(&self, zone: Option<String>) {
+        self.config.lock().unwrap().zone = zone.filter(|z| !z.trim().is_empty());
+    }
+
+    fn get_zone_routes(&self) -> Vec<super::ZoneRouteRule> {
+        self.config.lock().unwrap().zone_route.clone()
+    }
+
+    fn set_zone_routes(&self, routes: Vec<super::ZoneRouteRule>) {
+        self.config.lock().unwrap().zone_route = routes;
     }
 
     fn get_tcp_whitelist(&self) -> Vec<String> {

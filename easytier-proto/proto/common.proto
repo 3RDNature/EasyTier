@@ -296,3 +296,12 @@ message SecureModeConfig {
 // Collection wrappers preserve omitted versus explicitly empty input.
 // The items field number and wire type are part of the configuration contract.
 message RepeatedString { repeated string items = 1; }
+
+// EasyTier-Zoned: cross-zone routing policy rule.
+message ZoneRouteRule {
+  string from = 1;
+  string to = 2;
+  repeated string relays = 3;
+  optional bool bidirectional = 4;
+  optional bool strict = 5;
+}

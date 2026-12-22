@@ -187,6 +187,18 @@ show_event_log: 显示事件日志
 event_log: 事件日志
 peer_info: 节点信息
 hostname: 主机名
+zone: 所属区域 (Zone)
+zone_placeholder: 例如：cn、hk、jp、us（留空表示不分组）
+zone_help: 节点所属逻辑区域；未配置跨区策略的区域间默认仍可直连
+zone_routing: 区域中继路由 (Zone Routing)
+zone_routes: 跨区域中继策略
+zone_routes_help: 指定两个区域间必须经过的优化中继节点主机名（支持逗号分隔主备顺序）；未列出的区域对默认允许直连
+zone_route_from: 起始 Zone
+zone_route_to: 目标 Zone
+zone_route_relays: 优化中继节点主机名（逗号分隔，主备顺序）
+zone_route_bidirectional: 双向生效
+zone_route_strict: 严格模式（全挂不降级）
+zone_route_add: 添加跨区策略
 route_cost: 路由
 tunnel_proto: 协议
 latency: 延迟

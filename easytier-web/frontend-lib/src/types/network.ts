@@ -35,12 +35,13 @@ import {
   type PeerFeatureFlag,
   type Ipv6Inet,
   type SecureModeConfig,
+  type ZoneRouteRule,
 } from '../generated/proto/common'
 import { prepareNetworkConfigForProtoJson } from './networkCompat'
 
 export { AclAction, AclChainType, AclProtocol, CompressionAlgoPb, DnsRecordType, NatType, NetworkingMethod }
 export { VpnPortalClientState }
-export type { Acl, AclChain, AclRule, AclV1, GroupIdentity, GroupInfo, NetworkPeerConfig, PeerFeatureFlag, PortForwardConfig, SecureModeConfig, VpnPortalClientConfig, VpnPortalClientInfo, VpnPortalConfig, VpnPortalInfo }
+export type { Acl, AclChain, AclRule, AclV1, GroupIdentity, GroupInfo, NetworkPeerConfig, PeerFeatureFlag, PortForwardConfig, SecureModeConfig, VpnPortalClientConfig, VpnPortalClientInfo, VpnPortalConfig, VpnPortalInfo, ZoneRouteRule }
 
 export const PEER_PROTOCOLS: { [proto: string]: number } = {
   tcp: 11010,
@@ -226,6 +227,8 @@ export function DEFAULT_NETWORK_CONFIG(): NetworkConfig {
     mapped_listeners: [],
     port_forwards: [],
     acl: emptyAcl(),
+    zone: '',
+    zone_routes: [],
   }
 }
 
@@ -394,6 +397,14 @@ export function normalizeNetworkConfig(config: NetworkConfig): NetworkConfig {
   normalized.exit_nodes ??= []
   normalized.mapped_listeners ??= []
   normalized.port_forwards ??= []
+  normalized.zone ??= ''
+  normalized.zone_routes = (normalized.zone_routes ?? []).map((rule) => ({
+    from: rule.from ?? '',
+    to: rule.to ?? '',
+    relays: rule.relays ?? [],
+    bidirectional: rule.bidirectional ?? true,
+    strict: rule.strict ?? true,
+  }))
   if (normalized.vpn_portal_config) {
     normalized.vpn_portal_config.clients ??= []
     normalized.vpn_portal_config.clients.forEach((client) => {
@@ -423,6 +434,17 @@ export function toBackendNetworkConfig(config: NetworkConfig): NetworkConfig {
   applyNetworkingMethod(backend)
   backend.mtu = normalizeNumberForInput(config.mtu) ?? undefined
   backend.instance_recv_bps_limit = toBackendUint64(config.instance_recv_bps_limit)
+  const trimmedZone = (config.zone ?? '').trim()
+  backend.zone = trimmedZone.length > 0 ? trimmedZone : undefined
+  backend.zone_routes = (config.zone_routes ?? [])
+    .map((rule) => ({
+      from: (rule.from ?? '').trim(),
+      to: (rule.to ?? '').trim(),
+      relays: (rule.relays ?? []).map((r) => r.trim()).filter((r) => r.length > 0),
+      bidirectional: rule.bidirectional ?? true,
+      strict: rule.strict ?? true,
+    }))
+    .filter((rule) => rule.from.length > 0 || rule.to.length > 0 || rule.relays.length > 0)
   if (config.acl === undefined || isAclEmpty(config.acl)) {
     backend.acl = undefined
   }
@@ -513,6 +535,7 @@ export interface NodeInfo {
   stun_info: StunInfo
   listeners: Url[]
   peer_id: number
+  zone?: string
 }
 
 export interface StunInfo {
@@ -528,6 +551,7 @@ export interface Route {
   cost: number
   proxy_cidrs: string[]
   hostname: string
+  zone?: string
   stun_info?: StunInfo
   feature_flag?: PeerFeatureFlag
   inst_id: string

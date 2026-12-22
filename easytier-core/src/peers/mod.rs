@@ -16,6 +16,7 @@ pub(crate) mod route;
 pub(crate) mod traffic_metrics;
 mod util;
 pub(crate) mod whitelist;
+pub(crate) mod zone_policy;
 
 #[cfg(test)]
 pub(crate) mod test_support;

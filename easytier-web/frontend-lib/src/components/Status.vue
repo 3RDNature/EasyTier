@@ -30,6 +30,7 @@ const peerRouteInfos = computed(() => {
       route: {
         ipv4_addr: my_node_info?.virtual_ipv4,
         hostname: my_node_info?.hostname,
+        zone: my_node_info?.zone,
         version: my_node_info?.version,
         stun_info: my_node_info?.stun_info
       },
@@ -165,6 +166,13 @@ const myNodeInfoChips = computed(() => {
     label: `Peer ID: ${my_node_info.peer_id}`,
     icon: '',
   } as Chip)
+
+  if (my_node_info.zone) {
+    chips.push({
+      label: `Zone: ${my_node_info.zone}`,
+      icon: '',
+    } as Chip)
+  }
 
   // TUN Device Name
   const dev_name = props.curNetworkInst.detail?.dev_name
@@ -429,6 +437,12 @@ function showEventLogs() {
                     {{ t('status.relay') }}
                   </Tag>
                 </div>
+              </template>
+            </Column>
+            <Column :header="t('zone')">
+              <template #body="slotProps">
+                <Tag v-if="slotProps.data.route?.zone" severity="info" :value="slotProps.data.route.zone" />
+                <span v-else>-</span>
               </template>
             </Column>
             <Column :field="routeCost" :header="t('route_cost')" />

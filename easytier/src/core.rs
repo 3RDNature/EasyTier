@@ -311,6 +311,21 @@ struct NetworkOptions {
     hostname: Option<String>,
 
     #[arg(
+        long,
+        env = "ET_ZONE",
+        help = "Logical zone name for this node (e.g., cn, hk, jp, us)"
+    )]
+    zone: Option<String>,
+
+    #[arg(
+        long = "zone-route",
+        env = "ET_ZONE_ROUTES",
+        value_delimiter = ';',
+        help = "Cross-zone relay policy, e.g. 'cn<->hk=opt-hk-1,opt-hk-2' or 'cn->jp=opt-jp:fallback'"
+    )]
+    zone_routes: Vec<String>,
+
+    #[arg(
         short = 'm',
         long,
         env = "ET_INSTANCE_NAME",
@@ -740,6 +755,19 @@ impl NetworkOptions {
     fn merge_into(&self, cfg: &TomlConfigLoader) -> anyhow::Result<()> {
         if self.hostname.is_some() {
             cfg.set_hostname(self.hostname.clone());
+        }
+        if let Some(zone) = &self.zone {
+            cfg.set_zone(easytier_core::config::zone::normalize_optional_zone(Some(
+                zone.as_str(),
+            ))?);
+        }
+        if !self.zone_routes.is_empty() {
+            let mut rules = cfg.get_zone_routes();
+            for spec in &self.zone_routes {
+                rules.push(easytier_core::config::ZoneRouteRule::parse_cli_spec(spec)?);
+            }
+            let validated = easytier_core::config::ZonePolicy::from_rules(rules)?;
+            cfg.set_zone_routes(validated.rules);
         }
 
         let old_ns = cfg.get_network_identity();
@@ -2250,6 +2278,34 @@ socket_mark = 42
                 .try_get_matches_from(["easytier", "--enable-derp"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn zoned_cli_parses_zone_and_zone_routes() {
+        let matches = cli_command()
+            .try_get_matches_from([
+                "easytier",
+                "--hostname=cn-a",
+                "--zone=CN",
+                "--zone-route=cn<->hk=opt-hk-1,opt-hk-2",
+                "--zone-route=cn->jp=opt-jp-1:fallback",
+            ])
+            .unwrap();
+        let mut options = Cli::from_arg_matches(&matches).unwrap().network_options;
+        options.flags = flags_from(&matches).unwrap();
+        let config = TomlConfigLoader::default();
+        options.merge_into(&config).unwrap();
+        assert_eq!(config.get_zone().as_deref(), Some("cn"));
+        let routes = config.get_zone_routes();
+        assert_eq!(routes.len(), 2);
+        assert_eq!(routes[0].from, "cn");
+        assert_eq!(routes[0].to, "hk");
+        assert_eq!(routes[0].relays, vec!["opt-hk-1", "opt-hk-2"]);
+        assert!(routes[0].bidirectional);
+        assert!(routes[0].strict);
+        assert_eq!(routes[1].to, "jp");
+        assert!(!routes[1].bidirectional);
+        assert!(!routes[1].strict);
     }
 
     #[test]

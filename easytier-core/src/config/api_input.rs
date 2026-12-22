@@ -144,6 +144,8 @@ const FORM_MANAGED_TOML_FIELDS: &[&str] = &[
     "acl",
     "credential_file",
     "managed_credentials",
+    "zone",
+    "zone_route",
 ];
 
 #[cfg(all(
@@ -286,6 +288,13 @@ impl NetworkConfigExt for NetworkConfig {
                 .with_context(|| format!("failed to parse instance id: {:?}", self.instance_id))?,
         );
         cfg.set_hostname(self.hostname.clone());
+        cfg.set_zone(super::zone::normalize_optional_zone(self.zone.as_deref())?);
+        if !self.zone_routes.is_empty() {
+            let policy = super::ZonePolicy::from_rules(
+                self.zone_routes.iter().cloned().map(Into::into).collect(),
+            )?;
+            cfg.set_zone_routes(policy.rules);
+        }
         cfg.set_dhcp(self.dhcp.unwrap_or(self.dhcp_ipv4_cidr.is_some()));
         if cfg.get_dhcp()
             && let Some(cidr) = &self.dhcp_ipv4_cidr
@@ -626,6 +635,12 @@ impl NetworkConfigExt for NetworkConfig {
         result.ipv6_public_addr_prefix = config
             .get_ipv6_public_addr_prefix()
             .map(|prefix| prefix.to_string());
+        result.zone = config.get_zone();
+        result.zone_routes = config
+            .get_zone_routes()
+            .into_iter()
+            .map(Into::into)
+            .collect();
 
         let peers = config.get_peers();
         result.networking_method = Some(NetworkingMethod::Manual as i32);

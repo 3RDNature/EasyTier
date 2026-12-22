@@ -166,6 +166,7 @@ pub mod instance {
                 ipv6_addr: value.ipv6_addr,
                 public_ipv6_addr: value.public_ipv6_addr,
                 ipv6_public_addr_prefix: value.ipv6_public_addr_prefix,
+                zone: value.zone,
             }
         }
     }

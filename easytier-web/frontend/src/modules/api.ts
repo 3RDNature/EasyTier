@@ -102,6 +102,7 @@ export interface CentralNetworkMember {
     error_msg: string | null;
     has_override?: boolean;
     proxy_cidrs?: string[];
+    zone?: string | null;
     temporary?: boolean;
     credential_id?: string | null;
     credential_expiry_unix?: number | null;
@@ -397,7 +398,7 @@ export class ApiClient {
         return response;
     }
 
-    public async update_network_member(network_id: string, device_id: string, update: { hostname_override?: string | null, virtual_ipv4?: string | null, proxy_cidrs?: string[] }): Promise<CentralNetworkMember> {
+    public async update_network_member(network_id: string, device_id: string, update: { hostname_override?: string | null, virtual_ipv4?: string | null, proxy_cidrs?: string[], zone?: string | null }): Promise<CentralNetworkMember> {
         return await this.client.patch<any, CentralNetworkMember>(`/networks/${network_id}/members/${device_id}`, update);
     }
 

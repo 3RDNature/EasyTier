@@ -279,6 +279,8 @@ impl CoreInstanceConfig {
                 max_direct_conns_per_peer_in_foreign_network:
                     MAX_DIRECT_CONNS_PER_PEER_IN_FOREIGN_NETWORK,
                 hmac_secret_digest: false,
+                zone: crate::config::zone::normalize_optional_zone(config.get_zone().as_deref())?,
+                zone_policy: crate::config::ZonePolicy::from_rules(config.get_zone_routes())?,
             });
         let peer = PortablePeerManagerConfig {
             snapshot: peer_snapshot,

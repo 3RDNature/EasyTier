@@ -85,6 +85,9 @@ message Route {
   common.Ipv6Inet ipv6_addr = 15;
   common.Ipv6Inet public_ipv6_addr = 16;
   common.Ipv6Inet ipv6_public_addr_prefix = 17;
+
+  // EasyTier-Zoned: peer logical zone identifier.
+  optional string zone = 200;
 }
 
 message PeerRoutePair {
@@ -106,6 +109,9 @@ message NodeInfo {
   peer_rpc.GetIpListResponse ip_list = 11;
   common.Ipv6Inet public_ipv6_addr = 12;
   common.Ipv6Inet ipv6_public_addr_prefix = 13;
+
+  // EasyTier-Zoned: local node zone identifier.
+  optional string zone = 200;
 }
 
 message ShowNodeInfoRequest { InstanceIdentifier instance = 1; }

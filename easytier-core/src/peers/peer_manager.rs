@@ -109,6 +109,7 @@ pub struct NodeSnapshot {
     pub ip_list: GetIpListResponse,
     pub public_ipv6_addr: Option<cidr::Ipv6Inet>,
     pub ipv6_public_addr_prefix: Option<cidr::Ipv6Inet>,
+    pub zone: Option<String>,
 }
 
 pub(super) struct RpcTransport {
@@ -1283,6 +1284,7 @@ impl PeerManagerCore {
                     cidr::Ipv6Inet::new(prefix.first_address(), prefix.network_length()).unwrap()
                 },
             ),
+            zone: self.context.zone(),
         }
     }
 
@@ -1516,6 +1518,17 @@ impl PeerManagerCore {
 
     pub fn tcp_hole_punching_disabled(&self) -> bool {
         self.context.flags().disable_tcp_hole_punching
+    }
+
+    pub fn allows_direct_peer(&self, remote_zone: Option<&str>, remote_hostname: &str) -> bool {
+        let local_zone = self.context.zone();
+        let local_hostname = self.context.hostname();
+        self.context.zone_policy().allows_direct_link(
+            local_zone.as_deref(),
+            &local_hostname,
+            remote_zone,
+            remote_hostname,
+        )
     }
 
     pub fn get_peer_map(&self) -> Arc<PeerMap> {

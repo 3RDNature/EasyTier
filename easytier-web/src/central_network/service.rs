@@ -115,6 +115,7 @@ pub struct UpdateMemberReq {
     pub hostname_override: Option<String>,
     pub virtual_ipv4: Option<String>,
     pub proxy_cidrs: Option<Vec<String>>,
+    pub zone: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -180,6 +181,7 @@ pub struct MemberInfo {
     pub error_msg: Option<String>,
     pub has_override: bool,
     pub proxy_cidrs: Vec<String>,
+    pub zone: Option<String>,
     pub temporary: bool,
     pub credential_id: Option<String>,
     pub credential_expiry_unix: Option<i64>,
@@ -679,6 +681,13 @@ impl CentralNetworkService {
         if let Some(virtual_ipv4) = request.virtual_ipv4 {
             member.virtual_ipv4 = (!virtual_ipv4.trim().is_empty()).then_some(virtual_ipv4);
         }
+        if let Some(zone) = request.zone {
+            let normalized = easytier_core::config::zone::normalize_optional_zone(Some(&zone))
+                .map_err(|error| CentralNetworkServiceError::Invalid(error.to_string()))?;
+            let mut config = member.config_override.clone().unwrap_or_default();
+            config.zone = normalized;
+            member.config_override = Some(config);
+        }
         if let Some(proxy_cidrs) = request.proxy_cidrs {
             let mut config = member.config_override.clone().unwrap_or_default();
             config.proxy_cidrs = proxy_cidrs;
@@ -995,6 +1004,10 @@ impl CentralNetworkService {
                 .as_ref()
                 .map(|config| config.proxy_cidrs.clone())
                 .unwrap_or_default(),
+            zone: member
+                .config_override
+                .as_ref()
+                .and_then(|config| config.zone.clone()),
             temporary: member.credential_id.is_some(),
             credential_id: member.credential_id.clone(),
             credential_expiry_unix,
